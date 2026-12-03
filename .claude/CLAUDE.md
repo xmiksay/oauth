@@ -76,8 +76,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
 - Errors: `anyhow` + `.context()` in CLI/startup code; HTTP handlers return
   `AppResult<T>` (`error.rs`). DB/internal errors are logged, never sent to clients.
 - No `unwrap`/`expect`/`panic!`/indexing outside tests (`clippy::{unwrap_used,
-  expect_used, panic, indexing_slicing}` are on workspace-wide; integration test
-  crates allow them at crate level).
+  expect_used, panic, indexing_slicing}` are on workspace-wide; the integration test
+  binary (`tests/it/main.rs`) allows them at crate level).
 - Migrations are append-only and run on startup, all pending ones in ONE
   transaction holding `pg_advisory_xact_lock` — so they must be
   transaction-safe (no `CREATE INDEX CONCURRENTLY`).
@@ -346,7 +346,7 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
 - Never log request query strings (they carry codes / hints / tx ids);
   `app::request_span` logs the route template.
 - Each file ≤ 400 lines. Backend changes ship with unit tests (`#[cfg(test)]`)
-  and integration tests (`crates/server/tests/`, in-process router + a per-test database, `common::start_postgres`).
+  and integration tests (`crates/server/tests/it/`: ONE test binary, each file a module listed in `main.rs`; in-process router + a per-test database, `common::start_postgres`).
 - Branches `feat/m1a-*` / `feat/m1b-*` / `feat/m2-*` per roadmap step, ff-only onto `main`; `make lint` and
   `make test` green before push.
 

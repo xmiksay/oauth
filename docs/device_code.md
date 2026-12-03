@@ -103,7 +103,7 @@ user tricked into approving an attacker's code can still cut it off:
   refused (they lived 15 minutes at most). Disabling or deleting the user
   stopped redemption before (`active_user`, FK cascade) and still does.
 
-Tests: `crates/server/tests/device_code_revocation.rs`.
+Tests: `crates/server/tests/it/device_code_revocation.rs`.
 
 ## Guessing user codes
 
