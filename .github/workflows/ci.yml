@@ -43,7 +43,15 @@ jobs:
           toolchain: ${{ steps.rust.outputs.ver }}
           components: clippy, rustfmt
 
+      # Key on the pinned toolchain, not the runner image's default `rustc`
+      # (what the environment hash reads): runner images roll out unevenly,
+      # so PR and main runs hashed different versions and PRs never found
+      # main's cache. Only main saves, so PR caches can't evict it.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: rust-${{ steps.rust.outputs.ver }}
+          add-rust-environment-hash-key: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
