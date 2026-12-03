@@ -13,6 +13,7 @@
 
 mod access;
 mod app_locks;
+mod app_secrets;
 mod apps;
 mod consents;
 mod ctx;
@@ -89,6 +90,18 @@ pub async fn run(
     ))
     .await
     .context("acquiring apply lock")?;
+    // Managed client secrets never expire when the tenant allows it. Its row
+    // is held `FOR SHARE` from here, before any other lock, like the API's
+    // secret create takes it before the app.
+    let non_expiring_secrets = if spec
+        .applications
+        .iter()
+        .any(|a| a.client_secret_env.is_some())
+    {
+        crate::api::apps_secrets::non_expiring_allowed(&txn, tenant.id).await?
+    } else {
+        false
+    };
     // Before any user lock (IdP → user, like a federated sign-in).
     let locked_idps = idps::lock_all(&txn, tenant.id).await?;
 
@@ -97,6 +110,7 @@ pub async fn run(
         changes: Vec::new(),
         kept: Default::default(),
         locked_idps,
+        non_expiring_secrets,
         locked_apps: Default::default(),
         locked_grants: Default::default(),
         revocations: Vec::new(),
@@ -139,7 +153,7 @@ pub async fn run(
     let (apps, consents) = (&spec.applications, &spec.admin_consents);
     let stale_apps = app_locks::lock(&txn, &mut cx, apps, &referenced.apps).await?;
     grant_locks::lock(&txn, &mut cx, apps, consents, &stale_apps).await?;
-    apps::apply(&txn, &mut cx, config, &spec.applications).await?;
+    apps::apply(&txn, &mut cx, config, &spec.applications, env).await?;
     consents::required(&txn, &mut cx, &spec.applications).await?;
     let consented = consents::admin(&txn, &mut cx, &spec.admin_consents).await?;
     access::role_assignments(&txn, &mut cx, &spec.role_assignments, consented).await?;

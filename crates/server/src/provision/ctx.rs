@@ -26,6 +26,9 @@ pub struct Ctx {
     /// The identity providers [`super::idps::lock_all`] locked before any
     /// user: only these may be locked again later.
     pub locked_idps: HashSet<Uuid>,
+    /// The tenant's `allow_non_expiring_secrets`, read `FOR SHARE` before
+    /// any other lock: managed client secrets then never expire.
+    pub non_expiring_secrets: bool,
     /// The existing applications [`super::app_locks::lock`] locked to write before any
     /// app write: only these may be locked again later.
     pub locked_apps: HashSet<Uuid>,
@@ -64,6 +67,18 @@ impl Ctx {
         details: Value,
     ) -> anyhow::Result<()> {
         self.changes.push(line);
+        self.audit(conn, event_type, target, details).await
+    }
+
+    /// Audits a change without its own change-log line (several rows behind
+    /// one line).
+    pub async fn audit(
+        &self,
+        conn: &impl ConnectionTrait,
+        event_type: EventType,
+        target: Option<Target>,
+        details: Value,
+    ) -> anyhow::Result<()> {
         audit::record(
             conn,
             audit::Event {

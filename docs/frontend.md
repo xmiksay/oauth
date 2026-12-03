@@ -214,7 +214,8 @@ runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
   list refreshes only once the password dialog is closed (`ResetPasswordButton` `done`). The page renders nothing but a note for anyone else.
 - **Managed by apply**: apps, groups, users and identity providers (list + detail) with
   `managed` (created or adopted by `oauth apply`, [provisioning.md](provisioning.md)) carry a
-  `ManagedBadge` in lists / user badges and on the identity provider detail page; the app and group detail
+  `ManagedBadge` in lists / user badges, on the identity provider detail page and on the client
+  secret apply registered (`AppSecrets`); the app and group detail
   pages show a notice instead (`ManagedNote`; app: the next apply overwrites declared settings; group: it
   restores the declared description and members, and a group renamed beyond letter case is deleted and
   re-created).

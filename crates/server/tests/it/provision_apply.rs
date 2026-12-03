@@ -23,6 +23,10 @@ fn env(name: &str) -> Option<String> {
         "OAUTH_APPLY_IDP_SECRET" | "OAUTH_APPLY_CORP_SSO_SECRET" | "OAUTH_APPLY_GOOGLE_SECRET" => {
             Some(IDP_SECRET.into())
         }
+        // `openssl rand -base64 32`
+        "OAUTH_APPLY_INVENTORY_WEB_SECRET" => {
+            Some("qbGdkupb7b24rzio2Fw71F-EhiYv6KEauteY6Cypam4".into())
+        }
         _ => None,
     }
 }

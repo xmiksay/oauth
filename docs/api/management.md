@@ -169,7 +169,8 @@ Additional rules:
   "backchannel_logout_session_required": false,
   "created_at", "updated_at" }
 // ClientSecret (the value only in the create response, as "secret")
-{ "id", "hint": "abc", "description": null, "expires_at": null, "never_expires": true, "created_at" }
+{ "id", "hint": "abc", "description": null, "expires_at": null, "never_expires": true, "created_at",
+  "managed": false }                        // registered by `oauth apply` (`client_secret_env`)
 // Scope
 { "id", "value", "description", "admin_consent_required": false, "managed": false, "created_at" }
 // AppRole

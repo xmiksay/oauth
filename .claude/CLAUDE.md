@@ -337,7 +337,9 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   a new API setting / rule must reach apply through them. It marks what it
   creates or adopts `managed` and deletes only managed rows its file no
   longer declares; it audits as `Actor::Apply`. Secrets never come from the
-  file (`*_env` references, read only on create, names restricted to
+  file (`*_env` references, read only on create — except an application's
+  `client_secret_env`, read on every run: its value replaces or adopts the
+  app's `managed` client secret, never an unmanaged one — names restricted to
   `provision::spec::ENV_PREFIX` = `OAUTH_APPLY_`; never give a server env
   var that prefix). It locks all the tenant's IdPs (`provision::idps::lock_all`)
   right after its advisory lock, before any user (IdP → user); a new step

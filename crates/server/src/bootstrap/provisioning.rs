@@ -182,6 +182,7 @@ pub async fn ensure(
             Some(DEFAULT_DAYS),
             Some(SECRET_DESCRIPTION.into()),
             None,
+            false,
         )
         .await?;
         let details = json!({

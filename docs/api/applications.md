@@ -148,6 +148,12 @@ Public clients can't have secrets (400).
   the expired secret first. Concurrent identical registrations serialize on
   the app row: one 201, the others 200. Server-generated secrets are never
   matched.
+- **Managed** (`managed: true`, read-only): the secret `oauth apply`
+  registered or adopted from an application's `client_secret_env`
+  ([provisioning.md](../provisioning.md#application-client-secrets)); the
+  next apply deletes it when the variable's value changes or the file no
+  longer names one. Registering a managed secret's value through this API
+  returns it (200) without changing who manages it.
 - **Non-expiring** (`never_expires: true`, exclusive with
   `expires_in_days`): only where the tenant's `allow_non_expiring_secrets`
   is on (else 400; read again, `FOR SHARE`, in the creating transaction, so

@@ -51,6 +51,9 @@ applications:
   - client_id: inventory-web
     display_name: Inventory
     client_type: confidential
+    # Read on every run: a changed value replaces the secret apply registered;
+    # removing this line deletes it (secrets added in the admin UI stay).
+    client_secret_env: OAUTH_APPLY_INVENTORY_WEB_SECRET
     redirect_uris: [https://inventory.contoso.example/auth/callback]
     post_logout_redirect_uris: [https://inventory.contoso.example/]
     web_origins: [https://inventory.contoso.example]

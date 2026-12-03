@@ -64,7 +64,10 @@ fn hint(value: &str, supplied: bool) -> String {
 
 /// The tenant's current policy, its row held `FOR SHARE` until commit so a
 /// concurrent settings PATCH serialises with this create.
-async fn non_expiring_allowed<C: ConnectionTrait>(conn: &C, tenant_id: Uuid) -> AppResult<bool> {
+pub(crate) async fn non_expiring_allowed<C: ConnectionTrait>(
+    conn: &C,
+    tenant_id: Uuid,
+) -> AppResult<bool> {
     tenants::Entity::find_by_id(tenant_id)
         .lock_shared()
         .one(conn)
@@ -81,6 +84,7 @@ fn view(s: &client_secrets::Model) -> Value {
         "expires_at": s.expires_at.as_ref().map(ts),
         "never_expires": s.expires_at.is_none(),
         "created_at": ts(&s.created_at),
+        "managed": s.managed,
     })
 }
 
@@ -168,7 +172,7 @@ pub async fn create(
     }
     ensure_may_manage_credentials(&txn, &caller, &app).await?;
     let caller_supplied = supplied.is_some();
-    let (created, value) = match register(&txn, &app, days, description, supplied).await? {
+    let (created, value) = match register(&txn, &app, days, description, supplied, false).await? {
         Registered::Existing(existing) => {
             txn.commit().await?;
             return Ok((StatusCode::OK, axum::Json(view(&existing))).into_response());
@@ -197,13 +201,15 @@ pub async fn create(
 
 /// Issues a new secret of the (confidential, locked) `app`, within the
 /// per-app cap: `supplied` or a generated value, expiring after `days`
-/// (`None` = never); returns the row and the plaintext.
+/// (`None` = never), `managed` by `oauth apply` or not; returns the row and
+/// the plaintext.
 pub(crate) async fn insert(
     conn: &impl ConnectionTrait,
     app: &applications::Model,
     days: Option<i64>,
     description: Option<String>,
     supplied: Option<Zeroizing<String>>,
+    managed: bool,
 ) -> AppResult<(client_secrets::Model, Zeroizing<String>)> {
     let existing = client_secrets::Entity::find()
         .filter(client_secrets::Column::ApplicationId.eq(app.id))
@@ -223,6 +229,7 @@ pub(crate) async fn insert(
         hint: Set(hint(&value, caller_supplied)),
         description: Set(description),
         expires_at: Set(days.map(|d| chrono::Utc::now().fixed_offset() + Duration::days(d))),
+        managed: Set(managed),
         ..Default::default()
     };
     let created = client_secrets::Entity::insert(row)
@@ -240,13 +247,7 @@ pub async fn remove(
     let txn = state.db.begin().await?;
     let app = find_app(&txn, caller.tenant_id(), app_id).await?;
     ensure_may_manage_credentials(&txn, &caller, &app).await?;
-    let removed = client_secrets::Entity::delete_many()
-        .filter(client_secrets::Column::TenantId.eq(app.tenant_id))
-        .filter(client_secrets::Column::ApplicationId.eq(app.id))
-        .filter(client_secrets::Column::Id.eq(secret_id))
-        .exec(&txn)
-        .await?;
-    if removed.rows_affected == 0 {
+    if !delete(&txn, &app, secret_id).await? {
         return Err(AppError::NotFound);
     }
     caller
@@ -254,11 +255,32 @@ pub async fn remove(
             &txn,
             EventType::ApplicationSecretRemove,
             Some(Target::Application(app.id)),
-            json!({ "secret_id": secret_id }),
+            removed_details(secret_id),
         )
         .await?;
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes one secret of `app`; false when there was none. Tokens already
+/// issued to the client stay valid until they expire.
+pub(crate) async fn delete(
+    conn: &impl ConnectionTrait,
+    app: &applications::Model,
+    secret_id: Uuid,
+) -> AppResult<bool> {
+    let removed = client_secrets::Entity::delete_many()
+        .filter(client_secrets::Column::TenantId.eq(app.tenant_id))
+        .filter(client_secrets::Column::ApplicationId.eq(app.id))
+        .filter(client_secrets::Column::Id.eq(secret_id))
+        .exec(conn)
+        .await?;
+    Ok(removed.rows_affected > 0)
+}
+
+/// Audit details of an `application.secret_remove`.
+pub(crate) fn removed_details(secret_id: Uuid) -> Value {
+    json!({ "secret_id": secret_id })
 }
 
 #[cfg(test)]

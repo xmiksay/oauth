@@ -10,6 +10,7 @@ import { formatDate } from '@/lib/format'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import SecretOnceDialog from '@/components/SecretOnceDialog.vue'
+import ManagedBadge from '@/components/ManagedBadge.vue'
 
 const EXPIRY_DAYS = [30, 90, 180, 365, 730]
 /** `days` value for "never expires". */
@@ -159,7 +160,10 @@ const expired = (s: ClientSecret) =>
               v-for="s in items"
               :key="s.id"
             >
-              <td>{{ s.description || '—' }}</td>
+              <td>
+                {{ s.description || '—' }}
+                <ManagedBadge :managed="s.managed" />
+              </td>
               <td class="mono">
                 {{ s.hint }}…
               </td>

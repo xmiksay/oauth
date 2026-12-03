@@ -86,6 +86,8 @@ export interface ClientSecret {
   expires_at: string | null
   never_expires: boolean
   created_at: string
+  /** Registered by `oauth apply` from `client_secret_env`: the next apply replaces or deletes it. */
+  managed: boolean
 }
 
 /**

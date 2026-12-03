@@ -48,7 +48,8 @@ fn find_match<'a>(
 }
 
 /// [`insert`], except that a `supplied` value the app already holds returns
-/// that secret instead (its `days` / `description` are not applied). The
+/// that secret instead (its `days` / `description` / `managed` are not
+/// applied). The
 /// lookup comes before the cap, so a repeat succeeds on an app at the cap; a
 /// value held only by an expired secret is a 409 (neither a dead secret nor
 /// a second row with its hash).
@@ -57,13 +58,16 @@ fn find_match<'a>(
 /// deduplicating them would delete live credentials), so the app row lock is
 /// what keeps two concurrent identical registrations from both inserting:
 /// the second waits for the first to commit, and its lookup — a new
-/// statement under READ COMMITTED — then sees the first one's row.
+/// statement under READ COMMITTED — then sees the first one's row. An app
+/// inserted by this same transaction (`oauth apply`) needs no lock: no
+/// other transaction can see it before commit.
 pub(crate) async fn register(
     conn: &impl ConnectionTrait,
     app: &applications::Model,
     days: Option<i64>,
     description: Option<String>,
     supplied: Option<Zeroizing<String>>,
+    managed: bool,
 ) -> AppResult<Registered> {
     if let Some(value) = &supplied {
         let rows = client_secrets::Entity::find()
@@ -84,7 +88,7 @@ pub(crate) async fn register(
             Match::None => {}
         }
     }
-    let (created, value) = insert(conn, app, days, description, supplied).await?;
+    let (created, value) = insert(conn, app, days, description, supplied, managed).await?;
     Ok(Registered::Created(created, value))
 }
 
@@ -107,6 +111,7 @@ mod tests {
             expires_at: expires_at.map(|d| now + Duration::days(d)),
             created_at: now,
             expiry_notified_at: None,
+            managed: false,
         }
     }
 

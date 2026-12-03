@@ -1,6 +1,7 @@
 //! App registrations (by `client_id`) with their scopes and app roles,
 //! validated by the management API's own rules (`api::app_body`, …).
-//! Built-in apps can't be declared; secrets are never in the file.
+//! Built-in apps can't be declared; secrets are never in the file (a
+//! `client_secret_env` names one: `app_secrets`).
 
 use anyhow::{Context, bail};
 use entity::{app_roles, app_scopes, applications, enums::ClientType};
@@ -11,7 +12,9 @@ use sea_orm::{
 use serde_json::json;
 
 use super::{
+    Env,
     app_locks::relock,
+    app_secrets,
     ctx::{Ctx, Revocation, diff, update_line},
     grant_locks,
     spec::{AppSpec, RoleSpec, ScopeSpec},
@@ -34,6 +37,7 @@ pub async fn apply(
     cx: &mut Ctx,
     config: &Config,
     specs: &[AppSpec],
+    env: Env<'_>,
 ) -> anyhow::Result<()> {
     let loopback = config.idp_allow_http_loopback;
     for spec in specs {
@@ -43,6 +47,9 @@ pub async fn apply(
             .await
             .with_context(what)?;
         roles(conn, cx, &app, &spec.roles)
+            .await
+            .with_context(what)?;
+        app_secrets::apply(conn, cx, &app, spec, env)
             .await
             .with_context(what)?;
     }

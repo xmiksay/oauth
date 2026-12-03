@@ -231,7 +231,10 @@ fn env_references_need_the_apply_prefix() {
         let idp = format!(
             "tenant: t\nidentity_providers:\n  - {{ name: I, issuer: https://i.example, client_id: i, client_secret_env: \"{var}\" }}\n"
         );
-        for bad in [user, idp] {
+        let app = format!(
+            "tenant: t\napplications:\n  - {{ client_id: a, display_name: A, client_secret_env: \"{var}\" }}\n"
+        );
+        for bad in [user, idp, app] {
             let err = parse(&bad).unwrap_err().to_string();
             assert!(err.contains(ENV_PREFIX), "{bad}: {err}");
         }
@@ -264,4 +267,17 @@ fn must_change_password_needs_a_password() {
         "tenant: t\nusers:\n  - { email: a@b.c, display_name: A, must_change_password: false }\n";
     let err = parse(bad).unwrap_err().to_string();
     assert!(err.contains("needs `password_env`"), "{err}");
+}
+
+#[test]
+fn public_clients_take_no_client_secret_env() {
+    let ok = "tenant: t\napplications:\n  - { client_id: a, display_name: A, client_secret_env: OAUTH_APPLY_A }\n";
+    let spec = parse(ok).unwrap();
+    assert_eq!(
+        spec.applications[0].client_secret_env.as_deref(),
+        Some("OAUTH_APPLY_A")
+    );
+    let bad = ok.replace("display_name: A,", "display_name: A, client_type: public,");
+    let err = parse(&bad).unwrap_err().to_string();
+    assert!(err.contains("public clients"), "{err}");
 }

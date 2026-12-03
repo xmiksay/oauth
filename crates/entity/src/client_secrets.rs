@@ -19,6 +19,8 @@ pub struct Model {
     /// When the expiry warning was queued (`jobs::secret_expiry`).
     pub expiry_notified_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    /// Registered by `oauth apply` from `client_secret_env`.
+    pub managed: bool,
 }
 
 impl std::fmt::Debug for Model {
@@ -33,6 +35,7 @@ impl std::fmt::Debug for Model {
             .field("expires_at", &self.expires_at)
             .field("expiry_notified_at", &self.expiry_notified_at)
             .field("created_at", &self.created_at)
+            .field("managed", &self.managed)
             .finish()
     }
 }

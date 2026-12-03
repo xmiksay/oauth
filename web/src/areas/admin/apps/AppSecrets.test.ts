@@ -29,6 +29,7 @@ const NEVER: ClientSecret = {
   expires_at: null,
   never_expires: true,
   created_at: '',
+  managed: false,
 }
 
 async function mountPage(allowNever: boolean | Error, items: ClientSecret[] = []) {
@@ -81,5 +82,12 @@ describe('AppSecrets', () => {
     await w.find('form').trigger('submit')
     await flushPromises()
     expect(secrets.create).toHaveBeenCalledWith('a1', { expires_in_days: 180 })
+  })
+
+  it('marks the secret `oauth apply` manages', async () => {
+    const w = await mountPage(false, [NEVER, { ...NEVER, id: 's2', managed: true }])
+    const rows = w.findAll('tbody tr')
+    expect(rows[0]?.text()).not.toContain('Managed by apply')
+    expect(rows[1]?.text()).toContain('Managed by apply')
   })
 })

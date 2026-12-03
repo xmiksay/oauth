@@ -102,6 +102,7 @@ mod provision_grant_races;
 mod provision_logout_idps;
 mod provision_races;
 mod provision_ref_races;
+mod provision_secrets;
 mod provision_token_races;
 mod retired_tenant_slugs;
 mod retired_tenant_slugs_backfill;

@@ -181,7 +181,10 @@ Output lines:
 with its stored and its new value, as SQL literals
 (`~ application web: redirect_uris: ARRAY ['https://a/cb'] -> ARRAY ['https://b/cb']`),
 plus `adopted` when an existing object is taken over. Secrets never appear:
-a newly set IdP client secret shows as `client_secret: set`.
+a newly set IdP client secret shows as `client_secret: set`; an
+application's secret as `~ application X: client_secret: set` / `rotated` /
+`adopted` / `removed` (an unchanged one prints nothing, like any unchanged
+object).
 
 **Matching and adoption.** Objects are matched by natural key: users by
 email (case-insensitive), groups by name (case-insensitive), identity
@@ -274,6 +277,8 @@ applications:                        # by client_id; built-in apps can't be decl
     device_code_enabled, mfa_policy,
     backchannel_logout_uri,          # nullable: `null` clears it
     backchannel_logout_session_required  # optional, as in the API
+    client_secret_env: OAUTH_APPLY_WEB_SECRET  # optional, confidential clients
+                                     # only; read on every run (see below)
     scopes:
       - { value: Orders.Read, description: …, admin_consent_required: false }
     roles:
@@ -313,13 +318,60 @@ added back (`+ member`, audited). Deleting a managed identity provider
 deletes its linked identities and the memberships only its mappings kept,
 like `DELETE /api/v1/identity-providers/{id}`.
 
+### Application client secrets
+
+`client_secret_env` names an environment variable holding a client secret
+of a confidential client (on a public one — declared or stored — it is an
+error). Unlike the other `*_env` references it is read on **every** run, so
+the secret manager stays the source of truth:
+
+- The value is checked like a caller-supplied secret of
+  `POST …/secrets` (base64, base64url or hex of at least 32 random bytes,
+  e.g. `openssl rand -base64 32`) and registered the same way
+  (`api::secret_register`). It never expires when the tenant allows
+  non-expiring secrets (`allow_non_expiring_secrets`, set by a system admin
+  on the tenant), else it expires after 180 days like the API's default;
+  either way the lifetime is fixed when the value is registered, so
+  rotate (change the value) to pick up a changed policy. Apply
+  marks the secret it registered `managed` (`managed` in the secret
+  list of the management API, *Managed by apply* in the admin UI).
+- Unchanged (a managed secret of the app has the value's hash): nothing
+  happens — no row, no audit event, no output line.
+- Changed: apply deletes the app's managed secret(s) and registers the new
+  value in the same transaction (`client_secret: rotated`). There is no
+  overlap: a client still using the old value fails from the commit on, so
+  roll the new value out to the client first only if it can try both, or
+  add the new value through the API beforehand (see adoption). Tokens
+  already issued stay valid until they expire, as when the API deletes a
+  secret.
+- The value of a secret added through the API or admin UI: that secret is
+  **adopted** (`client_secret: adopted`) instead of registered twice, and
+  from then on rotated or deleted by apply like one it registered.
+- Secrets added through the API or admin UI with another value are never
+  touched.
+- A matching secret that has expired stops the apply with an error naming
+  the application (`this secret value expired`): set a new value.
+- An unset or empty variable stops the apply with an error naming the
+  variable. Neither the value nor its hash reaches the output, errors or
+  audit events (`application.secret_add` / `application.secret_remove`,
+  actor `apply`, `details` carry the secret id only).
+
+**Footgun:** removing `client_secret_env` from an app (or the whole app
+entry, which deletes a managed app anyway) deletes the app's managed
+secrets on the next apply (`client_secret: removed`), and the client stops
+authenticating unless it also holds a secret added through the API. To
+hand a secret over to manual management, add it through the API / admin UI
+first with another value.
+
 ### What apply does not do (by design)
 
-- **No secrets in the file.** Application client secrets are never declared:
-  create them through the API / admin UI (or use the bootstrap provisioning
-  app). Passwords and IdP client secrets come from environment variables
-  (`*_env`); a password is used only when the user is created and an IdP
-  secret only while the provider has none, so a re-apply never rotates them.
+- **No secrets in the file.** Secrets are never declared in the file
+  itself: passwords, IdP and application client secrets come from
+  environment variables (`*_env`). A password is used only when the user
+  is created and an IdP secret only while the provider has none, so a
+  re-apply never rotates them; an application's `client_secret_env` is read
+  on every run (above). Secrets apply doesn't manage are created through the
+  API / admin UI (or the bootstrap provisioning app).
   A `*_env` name must be `OAUTH_APPLY_` followed by `A-Z`, `0-9` or `_`
   (checked before anything is written). Apply runs with the server's own
   secrets in its environment (`OAUTH_MASTER_KEY`, `DATABASE_URL`,

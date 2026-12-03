@@ -112,6 +112,7 @@ mod tests {
                     expires_at: None,
                     expiry_notified_at: None,
                     created_at: now(),
+                    managed: false,
                 }
             ),
             format!(
