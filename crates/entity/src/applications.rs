@@ -3,7 +3,8 @@
 use sea_orm::entity::prelude::*;
 
 use crate::enums::{
-    AccessTokenFormat, AppMfaPolicy, ClientType, GroupsClaimFormat, IdTokenGroups, SigningAlg,
+    AccessTokenFormat, AppMfaPolicy, ClientType, GroupsClaimFormat, IdTokenGroups, IdTokenRoles,
+    SigningAlg,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -30,6 +31,8 @@ pub struct Model {
     pub groups_claim_format: GroupsClaimFormat,
     /// Which groups this (client) app's ID tokens and userinfo list.
     pub id_token_groups: IdTokenGroups,
+    /// Whether this (client) app's ID tokens and userinfo list its roles.
+    pub id_token_roles: IdTokenRoles,
     /// Only principals holding one of this app's roles (user: directly or
     /// via a group; app: an application permission) get tokens to / for it.
     pub assignment_required: bool,

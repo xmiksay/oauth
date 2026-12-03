@@ -10,7 +10,9 @@ use axum::{
 };
 use entity::{
     applications,
-    enums::{AccessTokenFormat, ClientType, GroupsClaimFormat, IdTokenGroups, SigningAlg},
+    enums::{
+        AccessTokenFormat, ClientType, GroupsClaimFormat, IdTokenGroups, IdTokenRoles, SigningAlg,
+    },
 };
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DbErr, EntityTrait, QueryFilter,
@@ -56,6 +58,7 @@ pub fn view(a: &applications::Model) -> Value {
         "signing_alg": a.signing_alg.to_value(),
         "groups_claim_format": a.groups_claim_format.to_value(),
         "id_token_groups": a.id_token_groups.to_value(),
+        "id_token_roles": a.id_token_roles.to_value(),
         "assignment_required": a.assignment_required,
         "access_token_ttl_secs": a.access_token_ttl_secs,
         "refresh_token_ttl_secs": a.refresh_token_ttl_secs,
@@ -145,6 +148,7 @@ pub(crate) fn new_row(
         signing_alg: Set(SigningAlg::Rs256),
         groups_claim_format: Set(GroupsClaimFormat::Id),
         id_token_groups: Set(IdTokenGroups::None),
+        id_token_roles: Set(IdTokenRoles::None),
         ..Default::default()
     };
     if client_type == ClientType::Public {

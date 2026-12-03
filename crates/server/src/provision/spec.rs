@@ -156,6 +156,8 @@ pub struct AppSpec {
     pub groups_claim_format: Option<String>,
     /// `none` (default), `all` or `assigned`.
     pub id_token_groups: Option<String>,
+    /// `none` (default) or `assigned`.
+    pub id_token_roles: Option<String>,
     pub assignment_required: Option<bool>,
     pub access_token_ttl_secs: Option<i32>,
     pub refresh_token_ttl_secs: Option<i32>,
@@ -188,6 +190,7 @@ impl AppSpec {
             signing_alg: self.signing_alg.clone(),
             groups_claim_format: self.groups_claim_format.clone(),
             id_token_groups: self.id_token_groups.clone(),
+            id_token_roles: self.id_token_roles.clone(),
             assignment_required: self.assignment_required,
             access_token_ttl_secs: self.access_token_ttl_secs,
             refresh_token_ttl_secs: self.refresh_token_ttl_secs,

@@ -9,10 +9,18 @@ use entity::{app_required_permissions, app_scopes, applications};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
-/// `groups` releases nothing by itself: whether ID tokens / userinfo carry
-/// groups is the client app's `id_token_groups`. It is known so clients
-/// that always ask for it (Headlamp, Grafana, ArgoCD) aren't refused.
-pub const OIDC_SCOPES: [&str; 5] = ["openid", "profile", "email", "offline_access", "groups"];
+/// `groups` and `roles` release nothing by themselves: whether ID tokens /
+/// userinfo carry them is the client app's `id_token_groups` /
+/// `id_token_roles`. They are known so clients that always ask for them
+/// (Headlamp, Grafana, ArgoCD) aren't refused.
+pub const OIDC_SCOPES: [&str; 6] = [
+    "openid",
+    "profile",
+    "email",
+    "offline_access",
+    "groups",
+    "roles",
+];
 pub const DEFAULT: &str = ".default";
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -236,10 +244,17 @@ mod tests {
 
     #[test]
     fn oidc_only() {
-        let p = parse("openid  profile openid email offline_access groups").unwrap();
+        let p = parse("openid  profile openid email offline_access groups roles").unwrap();
         assert_eq!(
             p.oidc,
-            s(&["openid", "profile", "email", "offline_access", "groups"])
+            s(&[
+                "openid",
+                "profile",
+                "email",
+                "offline_access",
+                "groups",
+                "roles"
+            ])
         );
         assert_eq!(p.resource, None);
         assert_eq!(parse("").unwrap(), RequestedScopes::default());
@@ -281,8 +296,8 @@ mod tests {
 
     #[test]
     fn stored_groups_scope_is_oidc() {
-        let (oidc, values) = split_stored(&s(&["openid", "groups", "Orders.Read"]));
-        assert_eq!(oidc, s(&["openid", "groups"]));
+        let (oidc, values) = split_stored(&s(&["openid", "groups", "roles", "Orders.Read"]));
+        assert_eq!(oidc, s(&["openid", "groups", "roles"]));
         assert_eq!(values, s(&["Orders.Read"]));
     }
 

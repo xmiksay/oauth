@@ -68,6 +68,19 @@ pub enum IdTokenGroups {
     Assigned,
 }
 
+/// Whether an app's ID tokens and userinfo responses list its own roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter, DeriveActiveEnum)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
+pub enum IdTokenRoles {
+    /// No `roles` claim.
+    #[sea_orm(string_value = "none")]
+    None,
+    /// Values of this app's user roles assigned to the user (directly or via
+    /// a group).
+    #[sea_orm(string_value = "assigned")]
+    Assigned,
+}
+
 /// A tenant's MFA policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text")]

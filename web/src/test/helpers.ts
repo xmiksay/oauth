@@ -160,6 +160,7 @@ export function fakeApp(over: Partial<Application> = {}): Application {
     signing_alg: 'RS256',
     groups_claim_format: 'id',
     id_token_groups: 'none',
+    id_token_roles: 'none',
     assignment_required: false,
     device_code_enabled: false,
     mfa_policy: 'inherit',

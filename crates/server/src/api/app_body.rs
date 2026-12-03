@@ -3,7 +3,8 @@
 use entity::{
     applications,
     enums::{
-        AccessTokenFormat, AppMfaPolicy, ClientType, GroupsClaimFormat, IdTokenGroups, SigningAlg,
+        AccessTokenFormat, AppMfaPolicy, ClientType, GroupsClaimFormat, IdTokenGroups,
+        IdTokenRoles, SigningAlg,
     },
 };
 use sea_orm::ActiveEnum;
@@ -41,6 +42,7 @@ pub struct AppBody {
     pub signing_alg: Option<String>,
     pub groups_claim_format: Option<String>,
     pub id_token_groups: Option<String>,
+    pub id_token_roles: Option<String>,
     pub assignment_required: Option<bool>,
     pub access_token_ttl_secs: Option<i32>,
     pub refresh_token_ttl_secs: Option<i32>,
@@ -134,6 +136,13 @@ pub(crate) fn apply(
         mark(
             set_changed(&mut row.id_token_groups, groups),
             "id_token_groups",
+        );
+    }
+    if let Some(raw) = &body.id_token_roles {
+        let roles: IdTokenRoles = parse(raw, "id_token_roles", "none, assigned")?;
+        mark(
+            set_changed(&mut row.id_token_roles, roles),
+            "id_token_roles",
         );
     }
     if let Some(required) = body.assignment_required {

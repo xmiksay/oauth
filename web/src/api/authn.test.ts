@@ -115,6 +115,7 @@ describe('login API client', () => {
         device: false,
         oidc_scopes: ['openid'],
         releases_groups: false,
+        releases_roles: false,
       }),
     ).toBe(false)
   })

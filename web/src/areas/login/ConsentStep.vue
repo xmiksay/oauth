@@ -11,21 +11,23 @@ onMounted(() => root.value?.focus())
 
 // RFC 8628 §5.4: a phished user code is approved here, so spell out what the
 // device keeps beyond the resource scopes. `openid` alone adds nothing to say;
-// the `groups` scope releases nothing by itself: the app's option does
-// (`releases_groups`), and only into ID tokens / userinfo, i.e. with `openid`.
+// the `groups` and `roles` scopes release nothing by themselves: the app's
+// options do (`releases_groups`, `releases_roles`), and only into ID tokens /
+// userinfo, i.e. with `openid`.
 const OIDC_LINES: Record<string, string> = {
   profile: 'See your name and profile',
   email: 'See your email address',
   offline_access: 'Stay signed in until you sign it out',
 }
 const deviceLines = computed(() => {
-  const { device, oidc_scopes, releases_groups } = props.view
+  const { device, oidc_scopes, releases_groups, releases_roles } = props.view
   if (!device) return []
   const lines = oidc_scopes
-    .filter((s) => s !== 'openid' && s !== 'groups')
+    .filter((s) => s !== 'openid' && s !== 'groups' && s !== 'roles')
     .map((s) => ({ value: s, text: OIDC_LINES[s] ?? s }))
-  if (releases_groups && oidc_scopes.includes('openid')) {
-    lines.push({ value: 'groups', text: 'See the groups you belong to' })
+  if (oidc_scopes.includes('openid')) {
+    if (releases_groups) lines.push({ value: 'groups', text: 'See the groups you belong to' })
+    if (releases_roles) lines.push({ value: 'roles', text: 'See your roles in this app' })
   }
   return lines
 })

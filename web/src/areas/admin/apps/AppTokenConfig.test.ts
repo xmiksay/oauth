@@ -52,6 +52,27 @@ describe('AppTokenConfig', () => {
     expect(applications.update).toHaveBeenCalledWith('a1', { id_token_groups: 'assigned' })
   })
 
+  it('picks the roles of ID tokens, sending only that change', async () => {
+    const w = await mountForm(fakeApp())
+    const select = w.find('#tc-id-roles')
+    expect((select.element as HTMLSelectElement).value).toBe('none')
+
+    applications.update.mockResolvedValue(fakeApp({ id_token_roles: 'assigned' }))
+    await select.setValue('assigned')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(applications.update).toHaveBeenCalledWith('a1', { id_token_roles: 'assigned' })
+  })
+
+  it('locks the ID-token roles on built-in apps', async () => {
+    const w = await mountForm(fakeApp({ builtin: true, id_token_roles: 'assigned' }), [
+      'GlobalAdmin',
+    ])
+    const select = w.find('#tc-id-roles')
+    expect((select.element as HTMLSelectElement).value).toBe('assigned')
+    expect(select.attributes('disabled')).toBeDefined()
+  })
+
   it('locks the ID-token groups on built-in apps', async () => {
     const w = await mountForm(fakeApp({ builtin: true, id_token_groups: 'all' }), ['GlobalAdmin'])
     const select = w.find('#tc-id-groups')

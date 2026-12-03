@@ -7,7 +7,7 @@ GlobalAdmin, ApplicationAdmin, `ReadWrite.All`.
 | Method & path | Body | Response |
 |---|---|---|
 | `GET applications` *paged* `?search=` (name, client_id) | – | `Application`s |
-| `POST applications` | `{ display_name, client_id?, client_type? (confidential), redirect_uris?, post_logout_redirect_uris?, web_origins?, identifier_uri?, access_token_format?, signing_alg?, groups_claim_format?, id_token_groups? (none), assignment_required? (false), access_token_ttl_secs?, refresh_token_ttl_secs?, device_code_enabled? (false), mfa_policy? (inherit), backchannel_logout_uri? (null), backchannel_logout_session_required? (false) }` | 201 `Application` |
+| `POST applications` | `{ display_name, client_id?, client_type? (confidential), redirect_uris?, post_logout_redirect_uris?, web_origins?, identifier_uri?, access_token_format?, signing_alg?, groups_claim_format?, id_token_groups? (none), id_token_roles? (none), assignment_required? (false), access_token_ttl_secs?, refresh_token_ttl_secs?, device_code_enabled? (false), mfa_policy? (inherit), backchannel_logout_uri? (null), backchannel_logout_session_required? (false) }` | 201 `Application` |
 | `GET applications/{id}` | – | `Application` |
 | `PATCH applications/{id}` | same fields except `client_id`, `client_type` (immutable → 400); `identifier_uri: null` clears it | `Application` |
 | `DELETE applications/{id}` | – | 204 (everything of the app cascades) |
@@ -55,6 +55,18 @@ Validation:
   Only this field decides: the `groups` scope is accepted but releases
   nothing by itself, and an app with `none` gets no claim even when it asks
   for it.
+- `id_token_roles` `none|assigned` (default `none`; not editable on built-in
+  apps): whether ID tokens and userinfo responses **issued to** this app as
+  a client carry a `roles` claim — the values of this app's own roles open to
+  users (`allowed_member_types` ∋ `user`) assigned to the user directly or
+  through any of their groups, deduplicated and sorted; no claim when there
+  are none. Same claim name as in access tokens for this app as a resource,
+  so a client can read one claim for both. For sign-in clients that
+  authorize by role (kube-apiserver `claims.roles`, ArgoCD `scopes: [roles]`,
+  Vault `groups_claim: roles`, Forgejo `groupClaimName: roles`). There is no
+  overage marker: an app has at most 200 roles (the `groups` limit), so the
+  claim always fits. Only this field decides: the `roles` scope is accepted
+  but releases nothing by itself.
 - `device_code_enabled` (boolean): the app may use the device authorization
   grant (`/oauth2/devicecode` + the `device_code` token grant, see
   [../device_code.md](../device_code.md)).

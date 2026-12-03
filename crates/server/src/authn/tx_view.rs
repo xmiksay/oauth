@@ -110,6 +110,7 @@ pub async fn view(state: &AppState, tenant: &Tenant, tx: &LoadedTx) -> AuthnResu
         "device": tx.req.device.is_some(),
         "oidc_scopes": tx.req.oidc_scopes,
         "releases_groups": client.id_token_groups != entity::enums::IdTokenGroups::None,
+        "releases_roles": client.id_token_roles != entity::enums::IdTokenRoles::None,
         "features": {
             "password_reset": state.config.email_enabled(),
             "federation": !idps.is_empty(),

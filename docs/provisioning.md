@@ -269,6 +269,7 @@ applications:                        # by client_id; built-in apps can't be decl
     client_type: confidential|public # optional (default confidential), fixed after create
     redirect_uris, post_logout_redirect_uris, web_origins, identifier_uri,
     access_token_format, signing_alg, groups_claim_format, id_token_groups,
+    id_token_roles,
     assignment_required, access_token_ttl_secs, refresh_token_ttl_secs,
     device_code_enabled, mfa_policy,
     backchannel_logout_uri,          # nullable: `null` clears it

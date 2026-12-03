@@ -7,7 +7,9 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 /// Entra's limit: above it the `groups` claim is replaced by an overage flag
-/// and the resource must look memberships up itself.
+/// and the resource must look memberships up itself. `roles` has no overage
+/// marker: an app holds at most `api::app_rules::MAX_ROLES` roles, asserted
+/// there to stay within this limit.
 pub const MAX_GROUPS: usize = 200;
 pub const TOKEN_VERSION: &str = "2.0";
 
@@ -72,10 +74,15 @@ pub fn access_token(input: &AccessInput<'_>) -> Map<String, Value> {
             claims.insert("idtyp".into(), "app".into());
         }
     }
-    if !input.roles.is_empty() {
-        claims.insert("roles".into(), json!(input.roles));
-    }
+    insert_roles(&mut claims, input.roles);
     claims
+}
+
+/// `roles`; nothing when empty.
+pub fn insert_roles(claims: &mut Map<String, Value>, roles: &[String]) {
+    if !roles.is_empty() {
+        claims.insert("roles".into(), json!(roles));
+    }
 }
 
 /// `acr` value of a multi-factor sign-in (advertised in discovery).
@@ -109,6 +116,8 @@ pub struct IdTokenInput<'a> {
     pub oidc_scopes: &'a [String],
     /// The client's `id_token_groups` selection, rendered (empty = no claim).
     pub groups: &'a [String],
+    /// The client's `id_token_roles` selection (empty = no claim).
+    pub roles: &'a [String],
     pub access_token: &'a str,
     pub iat: i64,
     pub exp: i64,
@@ -130,6 +139,7 @@ pub fn id_token(input: &IdTokenInput<'_>) -> Map<String, Value> {
     claims.insert("ver".into(), TOKEN_VERSION.into());
     claims.insert("at_hash".into(), at_hash(input.access_token).into());
     insert_groups(&mut claims, input.groups);
+    insert_roles(&mut claims, input.roles);
     if let Some(nonce) = input.nonce {
         claims.insert("nonce".into(), nonce.into());
     }
@@ -306,6 +316,7 @@ mod tests {
             nonce: Some("n-1"),
             oidc_scopes: &scopes,
             groups: &["Approvers".to_owned()],
+            roles: &["admin".to_owned(), "viewer".to_owned()],
             access_token: "token",
             iat: 10,
             exp: 20,
@@ -319,9 +330,19 @@ mod tests {
         assert_eq!(c["acr"], "mfa");
         assert_eq!(c["at_hash"], at_hash("token"));
         assert_eq!(c["groups"], json!(["Approvers"]));
+        assert_eq!(c["roles"], json!(["admin", "viewer"]));
         let profile = profile_claims(&u, &["profile".to_owned()]);
         assert_eq!(profile["name"], "Ann");
         assert!(profile.get("email").is_none());
+    }
+
+    #[test]
+    fn roles_claim_only_when_non_empty() {
+        let mut claims = Map::new();
+        insert_roles(&mut claims, &[]);
+        assert!(claims.is_empty());
+        insert_roles(&mut claims, &["admin".to_owned()]);
+        assert_eq!(claims["roles"], json!(["admin"]));
     }
 
     #[test]

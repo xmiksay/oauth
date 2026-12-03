@@ -56,6 +56,7 @@ the API answers with a `redirect`, which the SPA follows
   "device": false,
   "oidc_scopes": ["openid", "offline_access"],
   "releases_groups": false,
+  "releases_roles": false,
   "features": { "password_reset": true, "federation": true }
 }
 ```
@@ -90,6 +91,8 @@ above all `offline_access` (the device gets a refresh token and stays signed in)
 `releases_groups`: the client app's `id_token_groups` is not `none`, so its ID tokens
 and userinfo carry the user's groups whether or not `groups` was requested; the device
 confirmation names groups from this flag (with `openid`), never from the `groups` scope.
+`releases_roles`: likewise for the client app's `id_token_roles` (its roles assigned to
+the user) and the `roles` scope.
 
 ## Federation
 

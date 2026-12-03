@@ -1,8 +1,9 @@
 //! `GET|POST /oauth2/userinfo` (OIDC Core §5.3). Accepts access tokens
 //! whose audience is this endpoint (i.e. requested with OIDC scopes only, as
 //! Entra's userinfo requires a Graph token) and whose `scp` has `openid`.
-//! The token is read from the `Authorization` header only. `groups` follow
-//! the token's client app (`id_token_groups`), read at call time.
+//! The token is read from the `Authorization` header only. `groups` and
+//! `roles` follow the token's client app (`id_token_groups`,
+//! `id_token_roles`), read at call time.
 
 use anyhow::Context;
 use axum::{
@@ -84,12 +85,16 @@ async fn handle(
         .one(&state.db)
         .await
         .context("loading client app")?;
-    // A client deleted since issuance lists no groups.
+    // A client deleted since issuance lists no groups or roles.
     if let Some(client) = client {
         let groups = principal::user_groups(&state.db, tenant.id, user.id).await?;
         let values =
             principal::id_token_group_values(&state.db, tenant.id, &client, &groups).await?;
         claims::insert_groups(&mut body, &values);
+        let roles =
+            principal::id_token_role_values(&state.db, tenant.id, &client, user.id, &groups)
+                .await?;
+        claims::insert_roles(&mut body, &roles);
     }
     Ok(body)
 }

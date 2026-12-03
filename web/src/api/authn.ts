@@ -62,6 +62,11 @@ export interface TxView {
    * other than `none`), whether or not the `groups` scope was requested.
    */
   releases_groups: boolean
+  /**
+   * The client app puts the user's roles on it into its ID tokens and userinfo
+   * (`id_token_roles` other than `none`), whether or not the `roles` scope was requested.
+   */
+  releases_roles: boolean
 }
 
 export interface EmailVerified {

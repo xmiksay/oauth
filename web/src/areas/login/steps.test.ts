@@ -146,6 +146,7 @@ describe('ConsentStep', () => {
     device: false,
     oidc_scopes: ['openid'],
     releases_groups: false,
+    releases_roles: false,
   }
 
   it('names the client, the resource and every requested scope', () => {
@@ -184,6 +185,7 @@ describe('ConsentStep for a device', () => {
     device: true,
     oidc_scopes: ['openid'],
     releases_groups: false,
+    releases_roles: false,
   }
 
   it('asks to confirm the device sign-in with a phishing warning', async () => {
@@ -231,6 +233,18 @@ describe('ConsentStep for a device', () => {
     expect(released[0]).toContain('See the groups you belong to')
     // Without `openid` there is no ID token or userinfo to carry them.
     expect(lines({ oidc_scopes: ['offline_access'], releases_groups: true })).toHaveLength(1)
+  })
+
+  it('names roles from the app option, not from the roles scope', () => {
+    const lines = (v: Partial<TxView>) =>
+      mount(ConsentStep, { props: { view: { ...view, ...v }, locked: false } })
+        .findAll('li')
+        .map((li) => li.text())
+    expect(lines({ oidc_scopes: ['openid', 'roles'] })).toEqual([])
+    const released = lines({ oidc_scopes: ['openid'], releases_roles: true })
+    expect(released).toHaveLength(1)
+    expect(released[0]).toContain('See your roles in this app')
+    expect(lines({ oidc_scopes: ['email'], releases_roles: true })).toHaveLength(1)
   })
 
   it('lists no OIDC scopes outside a device sign-in', () => {

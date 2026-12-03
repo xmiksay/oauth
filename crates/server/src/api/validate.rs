@@ -335,6 +335,8 @@ mod tests {
             "offline_access",
             "groups",
             "Groups",
+            "roles",
+            "ROLES",
             ".default",
             &"x".repeat(121),
         ] {

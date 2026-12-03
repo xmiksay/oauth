@@ -6,6 +6,7 @@ import type {
   AppMfaPolicy,
   GroupsClaimFormat,
   IdTokenGroups,
+  IdTokenRoles,
   SigningAlg,
   TokenFormat,
 } from '@/api/types'
@@ -25,6 +26,7 @@ const format = ref<TokenFormat>('jwt')
 const alg = ref<SigningAlg>('RS256')
 const groupsClaim = ref<GroupsClaimFormat>('id')
 const idTokenGroups = ref<IdTokenGroups>('none')
+const idTokenRoles = ref<IdTokenRoles>('none')
 const mfa = ref<AppMfaPolicy>('inherit')
 const accessMinutes = ref(60)
 const refreshHours = ref(24)
@@ -42,6 +44,7 @@ watchEffect(() => {
   alg.value = app.value.signing_alg
   groupsClaim.value = app.value.groups_claim_format
   idTokenGroups.value = app.value.id_token_groups
+  idTokenRoles.value = app.value.id_token_roles
   mfa.value = app.value.mfa_policy
   shown.access = accessMinutes.value = Math.round(app.value.access_token_ttl_secs / 60)
   shown.refresh = refreshHours.value = Math.round(app.value.refresh_token_ttl_secs / 3600)
@@ -55,6 +58,7 @@ async function save() {
       signing_alg: alg.value,
       groups_claim_format: groupsClaim.value,
       id_token_groups: idTokenGroups.value,
+      id_token_roles: idTokenRoles.value,
       mfa_policy: mfa.value,
       ...(accessMinutes.value !== shown.access
         ? { access_token_ttl_secs: accessMinutes.value * 60 }
@@ -177,6 +181,35 @@ async function save() {
           sign-in clients that authorize by groups (Headlamp, Grafana, ArgoCD). Assigned: only
           groups holding one of this app's roles. The <code>groups</code> scope is accepted but
           doesn't turn this on.
+        </p>
+      </div>
+      <div class="sm:col-span-2">
+        <label
+          class="label"
+          for="tc-id-roles"
+        >Roles in ID token</label>
+        <select
+          id="tc-id-roles"
+          v-model="idTokenRoles"
+          class="input"
+          :disabled="!canEditConfig"
+          aria-describedby="tc-id-roles-hint"
+        >
+          <option value="none">
+            None
+          </option>
+          <option value="assigned">
+            This app's roles assigned to the user
+          </option>
+        </select>
+        <p
+          id="tc-id-roles-hint"
+          class="hint"
+        >
+          Adds a <code>roles</code> claim to ID tokens and userinfo issued to this app: the values
+          of its user roles assigned to the user directly or through a group, for sign-in clients
+          that authorize by role (Kubernetes, ArgoCD, Vault). The <code>roles</code> scope is
+          accepted but doesn't turn this on.
         </p>
       </div>
       <div class="sm:col-span-2">

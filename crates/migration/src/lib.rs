@@ -40,6 +40,7 @@ mod m20261122_000019_device_approved_session;
 mod m20261122_000020_secret_options;
 mod m20261122_000021_retired_tenant_slugs;
 mod m20261122_000022_provisioning;
+mod m20261203_000023_id_token_roles;
 
 pub struct Migrator;
 
@@ -69,6 +70,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261122_000020_secret_options::Migration),
             Box::new(m20261122_000021_retired_tenant_slugs::Migration),
             Box::new(m20261122_000022_provisioning::Migration),
+            Box::new(m20261203_000023_id_token_roles::Migration),
         ]
     }
 }

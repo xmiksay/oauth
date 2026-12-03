@@ -28,6 +28,9 @@ pub const DEFAULT_REFRESH_TTL_PUBLIC: i32 = 86_400;
 pub const MAX_SECRETS: u64 = 50;
 pub const MAX_SCOPES: u64 = 200;
 pub const MAX_ROLES: u64 = 200;
+// `roles` in ID tokens / userinfo has no overage marker: an app's roles
+// always fit the claim limit of `groups`.
+const _: () = assert!(MAX_ROLES <= crate::tokens::claims::MAX_GROUPS as u64);
 pub const MAX_REQUIRED_PERMISSIONS: u64 = 200;
 
 pub fn refresh_ttl(client_type: ClientType, ttl: i32) -> AppResult<()> {

@@ -174,7 +174,7 @@ fn oversized_files_are_not_read_whole() {
 }
 
 #[test]
-fn back_channel_logout_and_id_token_groups_reach_the_app_body() {
+fn back_channel_logout_and_id_token_claims_reach_the_app_body() {
     let spec = parse(
         "tenant: t
 applications:
@@ -183,6 +183,7 @@ applications:
     backchannel_logout_uri: https://a.example/bcl
     backchannel_logout_session_required: true
     id_token_groups: assigned
+    id_token_roles: assigned
   - { client_id: b, display_name: B, backchannel_logout_uri: null }
   - { client_id: c, display_name: C }
 ",
@@ -196,11 +197,13 @@ applications:
     );
     assert_eq!(a.backchannel_logout_session_required, Some(true));
     assert_eq!(a.id_token_groups.as_deref(), Some("assigned"));
+    assert_eq!(a.id_token_roles.as_deref(), Some("assigned"));
     assert_eq!(body(1).backchannel_logout_uri, Some(None));
     let c = body(2);
     assert_eq!(c.backchannel_logout_uri, None);
     assert_eq!(c.backchannel_logout_session_required, None);
     assert_eq!(c.id_token_groups, None);
+    assert_eq!(c.id_token_roles, None);
     // Strict schema: the API's own spelling only.
     let typo =
         "tenant: t\napplications:\n  - { client_id: a, display_name: A, backchannel_logout: x }\n";

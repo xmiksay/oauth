@@ -39,6 +39,7 @@ const passwordView: TxView = {
   device: false,
   oidc_scopes: ['openid'],
   releases_groups: false,
+  releases_roles: false,
 }
 
 async function mountPage() {

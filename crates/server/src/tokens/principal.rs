@@ -3,7 +3,7 @@
 use anyhow::Context;
 use entity::{
     app_role_assignments, app_roles, applications,
-    enums::{GroupsClaimFormat, IdTokenGroups, member_type},
+    enums::{GroupsClaimFormat, IdTokenGroups, IdTokenRoles, member_type},
     group_members, groups,
 };
 use sea_orm::{
@@ -69,6 +69,22 @@ pub async fn id_token_group_values(
         IdTokenGroups::Assigned => assigned_groups(conn, tenant_id, client.id, groups).await?,
     };
     group_claim_values(conn, tenant_id, &picked, client.groups_claim_format).await
+}
+
+/// The `roles` claim of `client`'s ID tokens and userinfo responses: the
+/// client's own user roles assigned to the user (directly or via one of
+/// `groups`), as in access tokens for it. Empty (no claim) for `none`.
+pub async fn id_token_role_values(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    client: &applications::Model,
+    user_id: Uuid,
+    groups: &[Uuid],
+) -> anyhow::Result<Vec<String>> {
+    match client.id_token_roles {
+        IdTokenRoles::None => Ok(Vec::new()),
+        IdTokenRoles::Assigned => user_roles(conn, tenant_id, client.id, user_id, groups).await,
+    }
 }
 
 /// The groups among `groups` holding one of `app_id`'s roles. Only roles

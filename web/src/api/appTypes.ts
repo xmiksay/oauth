@@ -9,6 +9,8 @@ export type SigningAlg = 'RS256' | 'ES256'
 export type GroupsClaimFormat = 'id' | 'name'
 /** Which groups an app's ID tokens and userinfo list (`assigned`: those holding one of its roles). */
 export type IdTokenGroups = 'none' | 'all' | 'assigned'
+/** Whether an app's ID tokens and userinfo list its own roles assigned to the user. */
+export type IdTokenRoles = 'none' | 'assigned'
 
 export interface Application {
   id: string
@@ -30,6 +32,7 @@ export interface Application {
   signing_alg: SigningAlg
   groups_claim_format: GroupsClaimFormat
   id_token_groups: IdTokenGroups
+  id_token_roles: IdTokenRoles
   /** Only principals holding one of the app's roles get tokens to / for it. */
   assignment_required: boolean
   access_token_ttl_secs: number
@@ -64,6 +67,7 @@ export type ApplicationPatch = Partial<
     | 'signing_alg'
     | 'groups_claim_format'
     | 'id_token_groups'
+    | 'id_token_roles'
     | 'assignment_required'
     | 'access_token_ttl_secs'
     | 'refresh_token_ttl_secs'
