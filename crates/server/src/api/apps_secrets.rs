@@ -3,6 +3,8 @@
 //! echoed. Either way only its SHA-256 and a 3-character hint are stored.
 //! The tenant policy for non-expiring secrets is re-read `FOR SHARE` inside
 //! the create transaction, so a policy switched off mid-request wins.
+//! Registering a caller-supplied value the app already holds is idempotent
+//! (#124): `200` with the existing secret, no new row, no audit event.
 
 use axum::{
     extract::State,
@@ -27,6 +29,7 @@ use super::{
         lock_app,
     },
     extract::{Json, Path},
+    secret_register::{Registered, register},
     secret_value, ts,
     validate::opt_description,
 };
@@ -165,7 +168,13 @@ pub async fn create(
     }
     ensure_may_manage_credentials(&txn, &caller, &app).await?;
     let caller_supplied = supplied.is_some();
-    let (created, value) = insert(&txn, &app, days, description, supplied).await?;
+    let (created, value) = match register(&txn, &app, days, description, supplied).await? {
+        Registered::Existing(existing) => {
+            txn.commit().await?;
+            return Ok((StatusCode::OK, axum::Json(view(&existing))).into_response());
+        }
+        Registered::Created(created, value) => (created, value),
+    };
     caller
         .audit(
             &txn,

@@ -99,7 +99,7 @@ Additional rules:
   | 401 | `invalid_token` | missing / invalid / expired / revoked token, other tenant, other audience (`WWW-Authenticate: Bearer error="invalid_token"`) |
   | 403 | `forbidden` | authenticated but not allowed (role, scope, protected target, built-in app, wrong current password) |
   | 404 | `not_found` | unknown or disabled tenant, unknown object in the **path** (also malformed ids). Objects of other tenants are always 404 — never 403 |
-  | 409 | `conflict` | duplicate (email, slug, client_id, identifier_uri, scope/role value, membership, assignment), last GlobalAdmin, per-app caps, state conflicts |
+  | 409 | `conflict` | duplicate (email, slug, client_id, identifier_uri, scope/role value, membership, assignment), last GlobalAdmin, per-app caps, a supplied client secret value that only an expired secret of the app holds, state conflicts |
   | 413 | `payload_too_large` | request body over the size limit (2 MiB) |
   | 429 | `rate_limited` | password / code re-verification over the per-account limit (`Retry-After`) |
 - **Timestamps** are RFC 3339 UTC with milliseconds (`2026-10-13T10:00:00.000Z`).
@@ -115,8 +115,10 @@ Additional rules:
   thousands of objects; add `pg_trgm` indexes before it isn't.
 - `PATCH` with nothing to change returns the object unchanged (no audit
   event); audit `fields` list only values that actually changed.
-- `POST` creating an object → `201` with the object; `PATCH` → `200` with
-  the object; `DELETE` and actions without a result → `204`.
+- `POST` creating an object → `201` with the object (exception: a
+  caller-supplied client secret already registered on the app → `200` with
+  that secret, nothing written — [applications.md](applications.md#secrets));
+  `PATCH` → `200` with the object; `DELETE` and actions without a result → `204`.
 - Every successful mutation writes an audit event in the same transaction.
 
 ## Objects

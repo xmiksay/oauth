@@ -34,6 +34,7 @@ mod me_telegram;
 pub mod page;
 mod reauth;
 pub(crate) mod role_assignments;
+mod secret_register;
 mod secret_value;
 mod tenant_users;
 mod tenants;

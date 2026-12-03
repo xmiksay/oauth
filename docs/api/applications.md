@@ -100,7 +100,7 @@ Validation:
 | Method & path | Body | Response |
 |---|---|---|
 | `GET applications/{id}/secrets` | – | `{ items: ClientSecret[] }` (never values) |
-| `POST applications/{id}/secrets` | `{ description?, expires_in_days? (1–730, default 180), never_expires?, secret? }` | 201 `ClientSecret`; with a generated value also `"secret"`: the value, shown only now |
+| `POST applications/{id}/secrets` | `{ description?, expires_in_days? (1–730, default 180), never_expires?, secret? }` | 201 `ClientSecret`; with a generated value also `"secret"`: the value, shown only now. 200 `ClientSecret` when a supplied `secret` is already registered on the app (see below) |
 | `DELETE applications/{id}/secrets/{secret_id}` | – | 204 |
 
 Public clients can't have secrets (400).
@@ -133,6 +133,21 @@ Public clients can't have secrets (400).
   is rate limited per client_id + IP ([authn.md](authn.md#rate-limits)).
   Clients using `client_secret_basic` must form-urlencode a value with
   reserved characters (RFC 6749 §2.3.1).
+- **Idempotent registration** (#124): when the app already holds a secret
+  with the supplied value's SHA-256, the response is **200** with that
+  secret's `ClientSecret` (as listed; never the value) — no new row, no
+  audit event — so an automation can re-register its value on every run.
+  The body's `description`, `expires_in_days` and `never_expires` are then
+  ignored (they must still be valid: authorization and every check above run
+  first, so a weak value is a 400 even if it would match); the existing
+  secret keeps its own. The lookup runs before the per-app cap, so a repeat
+  succeeds on an app holding 50 secrets. Only the app's own secrets count:
+  the same value on another app is a new secret there. If only an
+  **expired** secret of the app carries the value → **409** (neither a dead
+  secret nor a second row with that hash): register a new value, or delete
+  the expired secret first. Concurrent identical registrations serialize on
+  the app row: one 201, the others 200. Server-generated secrets are never
+  matched.
 - **Non-expiring** (`never_expires: true`, exclusive with
   `expires_in_days`): only where the tenant's `allow_non_expiring_secrets`
   is on (else 400; read again, `FOR SHARE`, in the creating transaction, so
@@ -140,7 +155,8 @@ Public clients can't have secrets (400).
   Turning the setting off later keeps existing non-expiring secrets until
   they are deleted.
 - The `application.secret_add` audit event records `secret_id`,
-  `never_expires` and `caller_supplied` (never the value).
+  `never_expires` and `caller_supplied` (never the value); an idempotent
+  200 records none.
 - **Expiry warning**: 14 days before a secret expires, the tenant's Global
   Admins and Application Admins get one email
   ([email.md](../email.md#client-secret-expiry)).
