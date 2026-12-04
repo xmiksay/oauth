@@ -46,10 +46,24 @@ pub async fn lock_all(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
 ) -> anyhow::Result<HashSet<Uuid>> {
-    let ids = idp::Entity::find()
+    // Listed first, then locked by primary key. Locking through the tenant
+    // filter would make InnoDB lock the `(tenant_id, id)` key's entries,
+    // which a sign-in's foreign-key check on its mapped membership reads
+    // while it holds the provider `FOR SHARE`: a deadlock. The set is the
+    // same: a provider created meanwhile is invisible to either form on
+    // Postgres, and `relock` refuses it.
+    let listed = idp::Entity::find()
         .select_only()
         .column(idp::Column::Id)
         .filter(idp::Column::TenantId.eq(tenant_id))
+        .into_tuple::<Uuid>()
+        .all(conn)
+        .await
+        .context("listing identity providers")?;
+    let ids = idp::Entity::find()
+        .select_only()
+        .column(idp::Column::Id)
+        .filter(idp::Column::Id.is_in(listed))
         .order_by_asc(idp::Column::Id)
         .lock_rows(conn.get_database_backend(), RowLock::Update)
         .into_tuple::<Uuid>()

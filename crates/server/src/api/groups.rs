@@ -9,7 +9,7 @@ use entity::{group_members, groups, users};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TryInsertResult,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
     sea_query::{Expr, ExprTrait},
 };
 use serde::Deserialize;
@@ -314,7 +314,7 @@ pub(crate) async fn insert_member(
         if promoted.rows_affected > 0 {
             return Ok(true);
         }
-        let inserted = group_members::Entity::insert(group_members::ActiveModel {
+        let row = group_members::ActiveModel {
             tenant_id: Set(tenant_id),
             group_id: Set(group_id),
             user_id: Set(user_id),
@@ -322,11 +322,8 @@ pub(crate) async fn insert_member(
             manual: Set(true),
             idp_id: Set(None),
             ..Default::default()
-        })
-        .on_conflict_do_nothing_on([Column::GroupId, Column::UserId])
-        .exec_without_returning(conn)
-        .await?;
-        if matches!(inserted, TryInsertResult::Inserted(n) if n > 0) {
+        };
+        if crate::db::insert_absent(conn, row, &[Column::GroupId, Column::UserId]).await? {
             return Ok(true);
         }
     }

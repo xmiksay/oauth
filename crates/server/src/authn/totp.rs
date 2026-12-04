@@ -10,7 +10,7 @@ use entity::user_totp;
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    sea_query::{Condition, Expr, ExprTrait, OnConflict},
+    sea_query::{Condition, Expr},
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -75,9 +75,13 @@ pub fn open_secret(
     .context("unsealing TOTP secret")
 }
 
-/// Stores a user's sealed TOTP secret in one statement, replacing only an
-/// UNCONFIRMED (pending) one — so a racing enrollment can never silently
-/// swap out an active factor. `false` = a confirmed enrollment exists.
+/// Stores a user's sealed TOTP secret, replacing only an UNCONFIRMED
+/// (pending) one — so a racing enrollment can never silently swap out an
+/// active factor. `false` = a confirmed enrollment exists.
+///
+/// A conditional UPDATE, else an insert unless a row exists, rather than an
+/// upsert: MySQL's `ON DUPLICATE KEY UPDATE` takes no condition, so it
+/// would replace a confirmed factor too.
 pub async fn store(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -85,33 +89,44 @@ pub async fn store(
     secret_enc: Vec<u8>,
     confirmed: bool,
 ) -> anyhow::Result<bool> {
+    use user_totp::Column;
     let now = chrono::Utc::now().fixed_offset();
-    let row = user_totp::ActiveModel {
-        user_id: Set(user_id),
-        tenant_id: Set(tenant_id),
-        secret_enc: Set(secret_enc),
-        created_at: Set(now),
-        confirmed_at: Set(confirmed.then_some(now)),
-        last_used_step: Set(None),
-    };
-    let written = user_totp::Entity::insert(row)
-        .on_conflict(
-            OnConflict::column(user_totp::Column::UserId)
-                .update_columns([
-                    user_totp::Column::SecretEnc,
-                    user_totp::Column::CreatedAt,
-                    user_totp::Column::ConfirmedAt,
-                    user_totp::Column::LastUsedStep,
-                ])
-                .action_and_where(
-                    Expr::col((user_totp::Entity, user_totp::Column::ConfirmedAt)).is_null(),
-                )
-                .to_owned(),
-        )
-        .exec_without_returning(conn)
-        .await
-        .context("storing TOTP secret")?;
-    Ok(written == 1)
+    let confirmed_at = confirmed.then_some(now);
+    // Twice: a pending row removed between the two steps is inserted anew.
+    for _ in 0..2 {
+        let replaced = user_totp::Entity::update_many()
+            .col_expr(Column::SecretEnc, Expr::value(secret_enc.clone()))
+            .col_expr(Column::CreatedAt, Expr::value(now))
+            .col_expr(Column::ConfirmedAt, Expr::value(confirmed_at))
+            .col_expr(Column::LastUsedStep, Expr::value(Option::<i64>::None))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::ConfirmedAt.is_null())
+            .exec(conn)
+            .await
+            .context("storing TOTP secret")?;
+        if replaced.rows_affected == 1 {
+            return Ok(true);
+        }
+        let row = user_totp::ActiveModel {
+            user_id: Set(user_id),
+            tenant_id: Set(tenant_id),
+            secret_enc: Set(secret_enc.clone()),
+            created_at: Set(now),
+            confirmed_at: Set(confirmed_at),
+            last_used_step: Set(None),
+        };
+        if crate::db::insert_absent(conn, row, &[Column::UserId])
+            .await
+            .context("storing TOTP secret")?
+        {
+            return Ok(true);
+        }
+        if self::confirmed(conn, tenant_id, user_id).await?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(false)
 }
 
 /// The user's confirmed TOTP enrollment, if any.

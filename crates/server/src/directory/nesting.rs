@@ -23,7 +23,7 @@ use anyhow::Context;
 use entity::group_nestings;
 use sea_orm::{
     ActiveValue::Set,
-    ConnectionTrait, EntityTrait, QueryResult, TryInsertResult,
+    ConnectionTrait, QueryResult,
     sea_query::{
         CommonTableExpression, Expr, ExprTrait, JoinType, Query, SelectStatement, UnionType,
         WithClause,
@@ -201,21 +201,21 @@ pub async fn insert_edge(
     if let Some(why) = refusal(cycle, above, below) {
         return Err(DirectoryError::Invalid(why));
     }
-    let added = group_nestings::Entity::insert(group_nestings::ActiveModel {
+    let row = group_nestings::ActiveModel {
         tenant_id: Set(tenant_id),
         group_id: Set(parent),
         member_group_id: Set(member),
         managed: Set(managed),
         ..Default::default()
-    })
-    .on_conflict_do_nothing_on([
+    };
+    let key = [
         group_nestings::Column::GroupId,
         group_nestings::Column::MemberGroupId,
-    ])
-    .exec_without_returning(conn)
-    .await
-    .context("adding group nesting")?;
-    Ok(matches!(added, TryInsertResult::Inserted(n) if n > 0))
+    ];
+    let added = crate::db::insert_absent(conn, row, &key)
+        .await
+        .context("adding group nesting")?;
+    Ok(added)
 }
 
 /// The `(parent, member)` edges below `root`: the groups whose members are

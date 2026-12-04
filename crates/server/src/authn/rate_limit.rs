@@ -212,7 +212,10 @@ pub async fn hit(
 }
 
 /// Counts one attempt and returns the window's count including it. The
-/// upsert is atomic, so exactly one caller sees each value.
+/// upsert is atomic, so exactly one caller sees each value — except on
+/// MySQL (no `RETURNING`: sea-orm reads the row back after the upsert),
+/// where a concurrent attempt counted in between can make two callers see
+/// the same, higher value. Never a lower one, so the limit still holds.
 pub async fn count(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

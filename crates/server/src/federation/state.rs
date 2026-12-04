@@ -124,16 +124,25 @@ pub async fn consume(
     raw: &str,
 ) -> anyhow::Result<Option<Consumed>> {
     use federation_states::Column;
-    let rows = federation_states::Entity::delete_many()
+    let Some(row) = federation_states::Entity::find()
         .filter(Column::TenantId.eq(tenant_id))
         .filter(Column::StateHash.eq(secret::hash(raw)))
-        .exec_with_returning(conn)
+        .one(conn)
         .await
-        .context("consuming federation state")?;
-    let now = chrono::Utc::now().fixed_offset();
-    let Some(row) = rows.into_iter().find(|r| r.expires_at > now) else {
+        .context("looking up federation state")?
+    else {
         return Ok(None);
     };
+    // Deleted even when expired. The row never changes, so of two
+    // concurrent callbacks that both read it, the one whose DELETE removed
+    // it got exactly what it read (no `DELETE … RETURNING` on MySQL).
+    let deleted = federation_states::Entity::delete_by_id(row.id)
+        .exec(conn)
+        .await
+        .context("consuming federation state")?;
+    if deleted.rows_affected != 1 || row.expires_at <= chrono::Utc::now().fixed_offset() {
+        return Ok(None);
+    }
     let plain = wrap::open(
         master_key,
         &wrap::pkce_aad(row.tenant_id, row.id),

@@ -13,9 +13,8 @@ use super::{DirectoryError, slug};
 use anyhow::Context;
 use entity::{retired_tenant_slugs, tenants};
 use sea_orm::{
-    ActiveValue::Set,
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QuerySelect,
-    sea_query::{OnConflict, Query},
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QuerySelect,
+    sea_query::Query,
 };
 
 /// Records `slug` as given up by the system tenant `tenant`. A slug retired
@@ -32,13 +31,7 @@ pub(super) async fn retire(
         system_slot: Set(true),
         ..Default::default()
     };
-    retired_tenant_slugs::Entity::insert(row)
-        .on_conflict(
-            OnConflict::column(retired_tenant_slugs::Column::Slug)
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(conn)
+    crate::db::insert_absent(conn, row, &[retired_tenant_slugs::Column::Slug])
         .await
         .context("recording the retired tenant slug")?;
     Ok(())

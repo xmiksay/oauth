@@ -172,19 +172,14 @@ pub async fn apply(
             ..Default::default()
         };
         // Another provider's membership stays its own.
-        let inserted = group_members::Entity::insert(row)
-            .on_conflict(
-                sea_orm::sea_query::OnConflict::columns([
-                    group_members::Column::GroupId,
-                    group_members::Column::UserId,
-                ])
-                .do_nothing()
-                .to_owned(),
-            )
-            .exec_without_returning(conn)
+        let key = [
+            group_members::Column::GroupId,
+            group_members::Column::UserId,
+        ];
+        let inserted = crate::db::insert_absent(conn, row, &key)
             .await
             .context("adding a mapped membership")?;
-        if inserted > 0 {
+        if inserted {
             changes.added.push(*group_id);
         }
     }
@@ -248,11 +243,29 @@ pub async fn drop_owned(
     if let Some(group_id) = group_id {
         filter = filter.add(group_members::Column::GroupId.eq(group_id));
     }
-    let removed = group_members::Entity::delete_many()
-        .filter(filter.clone().add(group_members::Column::Manual.eq(false)))
-        .exec_with_returning(conn)
+    let mapped_only = filter.clone().add(group_members::Column::Manual.eq(false));
+    let candidates = group_members::Entity::find()
+        .filter(mapped_only.clone())
+        .order_by_asc(group_members::Column::GroupId)
+        .order_by_asc(group_members::Column::UserId)
+        .all(conn)
         .await
-        .context("dropping mapped memberships")?;
+        .context("listing mapped memberships")?;
+    // One DELETE per row (no `DELETE … RETURNING` on MySQL), so exactly the
+    // rows this call removed are audited.
+    let mut removed = Vec::with_capacity(candidates.len());
+    for row in candidates {
+        let deleted = group_members::Entity::delete_many()
+            .filter(mapped_only.clone())
+            .filter(group_members::Column::GroupId.eq(row.group_id))
+            .filter(group_members::Column::UserId.eq(row.user_id))
+            .exec(conn)
+            .await
+            .context("dropping mapped memberships")?;
+        if deleted.rows_affected == 1 {
+            removed.push(row);
+        }
+    }
     unmark(conn, filter).await?;
     for row in &removed {
         let event = audit::Event {

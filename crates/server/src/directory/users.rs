@@ -10,7 +10,7 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    sea_query::{Condition, Expr, OnConflict, Query},
+    sea_query::{Condition, Expr, Query},
 };
 use uuid::Uuid;
 
@@ -275,13 +275,7 @@ pub async fn assign_directory_role(
         role: Set(role),
         ..Default::default()
     };
-    directory_role_assignments::Entity::insert(row)
-        .on_conflict(
-            OnConflict::columns([Column::TenantId, Column::UserId, Column::Role])
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(conn)
+    crate::db::insert_absent(conn, row, &[Column::TenantId, Column::UserId, Column::Role])
         .await
         .map_err(|err| {
             if violates_foreign_key(&err) {

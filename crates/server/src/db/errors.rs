@@ -1,9 +1,11 @@
 //! Classifying constraint violations on every backend. The kind comes from
-//! sqlx's [`ErrorKind`] (SQLSTATE on Postgres, the extended result code on
-//! SQLite); which unique key was hit needs the constraint name, which
-//! Postgres reports and SQLite doesn't — its message lists the key's
-//! columns instead (`UNIQUE constraint failed: users.tenant_id,
-//! users.email_key`), so a [`UniqueKey`] carries both.
+//! sqlx's [`ErrorKind`] (SQLSTATE on Postgres, the error number on MySQL,
+//! the extended result code on SQLite); which unique key was hit needs the
+//! constraint name, which only Postgres reports as such. MySQL names it at
+//! the end of its message (`Duplicate entry '…' for key
+//! 'users.users_tenant_email'`), SQLite lists the key's columns instead
+//! (`UNIQUE constraint failed: users.tenant_id, users.email_key`), so a
+//! [`UniqueKey`] carries both.
 
 use sea_orm::{
     DbErr, RuntimeErr,
@@ -59,7 +61,7 @@ pub fn violates_unique(err: &DbErr, key: &UniqueKey) -> bool {
         e.kind() == ErrorKind::UniqueViolation
             && match e.constraint() {
                 Some(name) => name == key.name,
-                None => sqlite_names(e.message(), key),
+                None => mysql_names(e.message(), key) || sqlite_names(e.message(), key),
             }
     })
 }
@@ -71,6 +73,18 @@ pub fn violates_any_unique(err: &DbErr) -> bool {
 
 pub fn violates_foreign_key(err: &DbErr) -> bool {
     database_error(err).is_some_and(|e| e.kind() == ErrorKind::ForeignKeyViolation)
+}
+
+/// Whether MySQL's duplicate-key `message` names `key` (`table.name`). The
+/// duplicated value is quoted verbatim before it and may contain anything,
+/// so the key name is read from the end.
+fn mysql_names(message: &str, key: &UniqueKey) -> bool {
+    message
+        .strip_suffix('\'')
+        .and_then(|m| m.rsplit_once(" for key '"))
+        .is_some_and(|(head, named)| {
+            head.starts_with("Duplicate entry '") && named == format!("{}.{}", key.table, key.name)
+        })
 }
 
 /// Whether SQLite's unique violation `message` names exactly `key`'s columns.
@@ -89,6 +103,32 @@ fn sqlite_names(message: &str, key: &UniqueKey) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_messages_name_the_key_last() {
+        let msg = "Duplicate entry '\\x01-ann@example.com' for key 'users.users_tenant_email'";
+        assert!(mysql_names(msg, &USERS_TENANT_EMAIL));
+        assert!(!mysql_names(msg, &TENANTS_SLUG));
+        assert!(mysql_names(
+            "Duplicate entry 'contoso' for key 'tenants.tenants_slug_key'",
+            &TENANTS_SLUG
+        ));
+    }
+
+    #[test]
+    fn mysql_messages_cannot_be_spoofed_by_the_value() {
+        // A value that itself reads like the key's name must not count.
+        let msg = "Duplicate entry 'x' for key 'tenants.tenants_slug_key' \
+                   for key 'tenants.PRIMARY'";
+        assert!(!mysql_names(msg, &TENANTS_SLUG));
+        for msg in [
+            "Duplicate entry 'a' for key 'tenants_slug_key'",
+            "Duplicate entry 'a' for key 'users.tenants_slug_key'",
+            "Cannot add 'a' for key 'tenants.tenants_slug_key'",
+        ] {
+            assert!(!mysql_names(msg, &TENANTS_SLUG), "{msg}");
+        }
+    }
 
     #[test]
     fn sqlite_messages_name_the_key_by_its_columns() {

@@ -11,9 +11,8 @@ use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
 use entity::{StringList, device_authorizations, enums::DeviceStatus, sessions};
 use sea_orm::{
-    ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
-    sea_query::{Expr, OnConflict},
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -73,23 +72,15 @@ pub async fn issue(conn: &impl ConnectionTrait, new: NewDevice) -> anyhow::Resul
         };
         // A user code still held by another row of the tenant (live, or
         // expired but not yet swept) is drawn again.
-        let inserted = device_authorizations::Entity::insert(row)
-            .on_conflict(
-                OnConflict::columns([Column::TenantId, Column::UserCodeHash])
-                    .do_nothing()
-                    .to_owned(),
-            )
-            .exec_without_returning(conn)
-            .await;
-        match inserted {
-            Ok(1) => {
-                return Ok(Issued {
-                    device_code,
-                    user_code: user_code::display(&code),
-                });
-            }
-            Ok(_) | Err(DbErr::RecordNotInserted) => {}
-            Err(err) => return Err(err).context("storing device authorization"),
+        let inserted =
+            crate::db::insert_absent(conn, row, &[Column::TenantId, Column::UserCodeHash])
+                .await
+                .context("storing device authorization")?;
+        if inserted {
+            return Ok(Issued {
+                device_code,
+                user_code: user_code::display(&code),
+            });
         }
     }
     anyhow::bail!("no free user code after {USER_CODE_ATTEMPTS} attempts")

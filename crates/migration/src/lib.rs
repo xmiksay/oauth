@@ -8,7 +8,9 @@
 //! The server applies all pending migrations in ONE transaction (holding a
 //! row of the `locks` table, see [`locks`] and `oauth_server::db::migrate`),
 //! so a migration must be transaction-safe: no `CREATE INDEX CONCURRENTLY`
-//! and the like.
+//! and the like. MySQL commits implicitly around DDL, so there they run
+//! outside a transaction under the same lock: a migration that fails halfway
+//! stays half-applied on MySQL — keep each one small.
 //!
 //! Conventions:
 //! - Builders only: `SchemaManager` + sea-query (`Table`, `ColumnDef`,

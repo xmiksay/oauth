@@ -4,8 +4,10 @@
 
 pub mod backend;
 pub mod errors;
+mod insert;
 pub mod lock;
 pub mod locks;
+pub mod mysql;
 
 use std::collections::HashSet;
 
@@ -14,7 +16,7 @@ use migration::{
     IntoSchemaManagerConnection, Migrator, MigratorTrait, SchemaManager, seaql_migrations,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
     sea_query::{Asterisk, Query, SelectStatement},
 };
 
@@ -24,7 +26,8 @@ use crate::{
     directory::{self, builtin_apps},
 };
 
-pub use backend::{begin, begin_guard, connect, now};
+pub use backend::{Transactional, begin, begin_guard, connect, now};
+pub use insert::insert_absent;
 
 /// Applies pending migrations inside one transaction holding the
 /// [`locks::MIGRATIONS`] lock (a row of the `locks` table, created first if
@@ -33,9 +36,35 @@ pub use backend::{begin, begin_guard, connect, now};
 /// taken on a different pooled session than the DDL. The same transaction
 /// then fills derived rows for data that predates them
 /// ([`cors::origins::reconcile_all`]).
+///
+/// MySQL commits implicitly before and after every DDL statement, which
+/// would release a lock taken in the migrating transaction at its first
+/// `CREATE`. There a guard transaction of its own ([`begin_guard`]) holds
+/// the lock until everything is committed; the migrations run outside any
+/// transaction (a failed one leaves its finished statements behind) and
+/// the work after them in a transaction of its own.
 pub async fn migrate(db: &DatabaseConnection) -> anyhow::Result<()> {
-    let txn = begin_migrated(db).await?;
-    txn.commit().await.context("committing migrations")
+    begin_migrated(db).await?.commit().await
+}
+
+/// The transaction [`begin_migrated`] leaves open for the startup work after
+/// the migrations, and on MySQL the guard holding the migration lock.
+struct Migrated {
+    txn: DatabaseTransaction,
+    guard: Option<DatabaseTransaction>,
+}
+
+impl Migrated {
+    async fn commit(self) -> anyhow::Result<()> {
+        self.txn.commit().await.context("committing migrations")?;
+        if let Some(guard) = self.guard {
+            guard
+                .commit()
+                .await
+                .context("releasing the migration lock")?;
+        }
+        Ok(())
+    }
 }
 
 /// [`migrate`], then the system tenant's slug
@@ -45,10 +74,11 @@ pub async fn migrate(db: &DatabaseConnection) -> anyhow::Result<()> {
 /// locked transaction, so replicas starting together never interleave
 /// rewrites and nothing serves stale built-in redirect URIs once ready.
 pub async fn migrate_and_reconcile(db: &DatabaseConnection, config: &Config) -> anyhow::Result<()> {
-    let txn = begin_migrated(db).await?;
+    let migrated = begin_migrated(db).await?;
+    let txn = &migrated.txn;
     // Before the slug check and redirect URI rewrite: both see the new slug.
-    directory::reconcile_system_slug(&txn, config, directory::SlugVia::Startup).await?;
-    let invalid = directory::invalid_enabled_slugs(&txn, &config.system_tenant_slug).await?;
+    directory::reconcile_system_slug(txn, config, directory::SlugVia::Startup).await?;
+    let invalid = directory::invalid_enabled_slugs(txn, &config.system_tenant_slug).await?;
     if !invalid.is_empty() {
         anyhow::bail!(
             "enabled tenants with slugs that are no longer valid host names or are retired \
@@ -59,9 +89,9 @@ pub async fn migrate_and_reconcile(db: &DatabaseConnection, config: &Config) -> 
             invalid.join(", ")
         );
     }
-    directory::ensure_apex_tenant(&txn, config).await?;
-    let changed = builtin_apps::reconcile_all(&txn, config).await?;
-    txn.commit().await.context("committing migrations")?;
+    directory::ensure_apex_tenant(txn, config).await?;
+    let changed = builtin_apps::reconcile_all(txn, config).await?;
+    migrated.commit().await?;
     if changed > 0 {
         tracing::info!(changed, "rewrote built-in SPA redirect URIs");
     }
@@ -144,7 +174,7 @@ pub fn materialized(inner: SelectStatement) -> SelectStatement {
         .to_owned()
 }
 
-async fn begin_migrated(db: &DatabaseConnection) -> anyhow::Result<DatabaseTransaction> {
+async fn begin_migrated(db: &DatabaseConnection) -> anyhow::Result<Migrated> {
     db.ping()
         .await
         .context("reaching the database for the migration transaction")?;
@@ -154,21 +184,45 @@ async fn begin_migrated(db: &DatabaseConnection) -> anyhow::Result<DatabaseTrans
     }
     // The first DDL of migrating, so its failure reads like one.
     ensure_locks_table(db).await.context("running migrations")?;
-    let txn = begin(db).await.context("starting migration transaction")?;
-    locks::take(&txn, locks::MIGRATIONS)
-        .await
-        .context("acquiring migration lock")?;
-    if let Some(applied) = applied_migrations(&txn).await? {
-        refuse_legacy(&applied)?;
-    }
-    Migrator::up(&txn, None)
-        .await
-        .context("running migrations")?;
-    let origins = cors::origins::reconcile_all(&txn).await?;
+    let migrated = if db.get_database_backend() == DbBackend::MySql {
+        let guard = begin_guard(db)
+            .await
+            .context("starting migration lock transaction")?;
+        locks::take(&guard, locks::MIGRATIONS)
+            .await
+            .context("acquiring migration lock")?;
+        run_migrations(db).await?;
+        let txn = begin(db).await.context("starting migration transaction")?;
+        Migrated {
+            txn,
+            guard: Some(guard),
+        }
+    } else {
+        let txn = begin(db).await.context("starting migration transaction")?;
+        locks::take(&txn, locks::MIGRATIONS)
+            .await
+            .context("acquiring migration lock")?;
+        run_migrations(&txn).await?;
+        Migrated { txn, guard: None }
+    };
+    let origins = cors::origins::reconcile_all(&migrated.txn).await?;
     if origins > 0 {
         tracing::info!(apps = origins, "rewrote CORS origin index rows");
     }
-    Ok(txn)
+    Ok(migrated)
+}
+
+/// Pending migrations, on `conn` holding (or guarded by) the migration lock.
+async fn run_migrations<'c, C>(conn: &'c C) -> anyhow::Result<()>
+where
+    C: ConnectionTrait,
+    &'c C: IntoSchemaManagerConnection<'c>,
+{
+    // Again under the lock: another replica may have migrated meanwhile.
+    if let Some(applied) = applied_migrations(conn).await? {
+        refuse_legacy(&applied)?;
+    }
+    Migrator::up(conn, None).await.context("running migrations")
 }
 
 /// Creates the `locks` table unless it exists — outside any migration: it

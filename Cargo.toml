@@ -31,10 +31,12 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
-# Backends: Postgres and SQLite (bundled libsqlite3 via sqlx, no system
-# library; `RETURNING` needs SQLite >= 3.35, checked at connect).
-sea-orm = { version = "2", default-features = false, features = ["sqlx-postgres", "sqlx-sqlite", "sqlite-use-returning-for-3_35", "runtime-tokio-rustls", "macros", "with-uuid", "with-chrono", "with-json"] }
-sea-orm-migration = { version = "2", default-features = false, features = ["sqlx-postgres", "sqlx-sqlite", "runtime-tokio-rustls"] }
+# Backends: Postgres, MySQL 8 and SQLite (bundled libsqlite3 via sqlx, no
+# system library; `RETURNING` needs SQLite >= 3.35, checked at connect).
+# MySQL without sqlx's `mysql-rsa` (the `rsa` crate, RUSTSEC-2023-0071):
+# caching_sha2_password's first sign-in after a server restart then needs TLS.
+sea-orm = { version = "2", default-features = false, features = ["sqlx-postgres", "sqlx-mysql", "sqlx-sqlite", "sqlite-use-returning-for-3_35", "runtime-tokio-rustls", "macros", "with-uuid", "with-chrono", "with-json"] }
+sea-orm-migration = { version = "2", default-features = false, features = ["sqlx-postgres", "sqlx-mysql", "sqlx-sqlite", "runtime-tokio-rustls"] }
 percent-encoding = "2"
 # Telegram Bot API client: rustls handed a preconfigured AWS-LC config with
 # webpki roots (no OpenSSL / native-tls, no ring of our own, no proxy lookup).
@@ -59,7 +61,7 @@ zeroize = "1"
 
 # dev
 tempfile = "3"
-testcontainers-modules = { version = "0.15", features = ["postgres"] }
+testcontainers-modules = { version = "0.15", features = ["postgres", "mysql"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

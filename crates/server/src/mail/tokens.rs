@@ -53,9 +53,10 @@ pub async fn issue(
     Ok(token)
 }
 
-/// Atomically marks the token used and returns it — only if it belongs to
-/// this tenant, has one of `purposes`, is unexpired and unused. One
-/// statement, so of two concurrent uses exactly one wins.
+/// Marks the token used and returns it — only if it belongs to this
+/// tenant, has one of `purposes`, is unexpired and unused. Of two
+/// concurrent uses exactly one wins: the one whose UPDATE (conditional on
+/// `consumed_at IS NULL`) changed the row.
 pub async fn consume(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -63,17 +64,24 @@ pub async fn consume(
     purposes: &[EmailTokenPurpose],
 ) -> anyhow::Result<Option<email_tokens::Model>> {
     let now = chrono::Utc::now().fixed_offset();
-    let rows = email_tokens::Entity::update_many()
+    let Some(mut row) = peek(conn, tenant_id, token, purposes).await? else {
+        return Ok(None);
+    };
+    // No `UPDATE … RETURNING` on MySQL; nothing but this changes a token
+    // once issued, so the row read is the row consumed.
+    let used = email_tokens::Entity::update_many()
         .col_expr(email_tokens::Column::ConsumedAt, Expr::value(now))
-        .filter(email_tokens::Column::TenantId.eq(tenant_id))
-        .filter(email_tokens::Column::TokenHash.eq(secret::hash(token)))
-        .filter(email_tokens::Column::Purpose.is_in(purposes.iter().copied()))
+        .filter(email_tokens::Column::Id.eq(row.id))
         .filter(email_tokens::Column::ConsumedAt.is_null())
         .filter(email_tokens::Column::ExpiresAt.gt(now))
-        .exec_with_returning(conn)
+        .exec(conn)
         .await
         .context("consuming email token")?;
-    Ok(rows.into_iter().next())
+    if used.rows_affected != 1 {
+        return Ok(None);
+    }
+    row.consumed_at = Some(now);
+    Ok(Some(row))
 }
 
 /// The live, unused token `token` of this tenant with one of `purposes`,

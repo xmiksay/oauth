@@ -12,10 +12,8 @@ use crate::db::lock::{LockRows, RowLock};
 use anyhow::Context;
 use entity::{StringList, app_scopes, consent_grants};
 use sea_orm::{
-    ActiveModelTrait,
-    ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    sea_query::{Condition, OnConflict},
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    QueryOrder, sea_query::Condition,
 };
 use uuid::Uuid;
 
@@ -188,20 +186,15 @@ pub async fn store_grant(
             Some(_) => consent_grants::Column::UserId,
             None => consent_grants::Column::AdminGrant,
         };
-        let inserted = consent_grants::Entity::insert(row)
-            .on_conflict(
-                OnConflict::columns([
-                    consent_grants::Column::ClientApplicationId,
-                    consent_grants::Column::ResourceApplicationId,
-                    principal,
-                ])
-                .do_nothing()
-                .to_owned(),
-            )
-            .exec_without_returning(conn)
+        let key = [
+            consent_grants::Column::ClientApplicationId,
+            consent_grants::Column::ResourceApplicationId,
+            principal,
+        ];
+        let inserted = crate::db::insert_absent(conn, row, &key)
             .await
             .context("storing consent grant")?;
-        if inserted > 0 {
+        if inserted {
             return Ok(id);
         }
     }

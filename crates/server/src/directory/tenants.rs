@@ -8,7 +8,6 @@ use entity::{
 };
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionSession,
-    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -23,7 +22,7 @@ pub struct NewTenant<'a> {
 /// Creates a regular tenant. Reserved slugs (incl. `system`, the
 /// configured system slug and retired system slugs) are rejected.
 pub async fn create_tenant(
-    db: &impl TransactionTrait,
+    db: &impl crate::db::Transactional,
     config: &Config,
     new: NewTenant<'_>,
 ) -> Result<tenants::Model, DirectoryError> {
@@ -62,7 +61,7 @@ pub async fn insert_tenant(
 /// Creates the system tenant (slug `SYSTEM_TENANT_SLUG`); only
 /// `oauth bootstrap` calls this.
 pub(crate) async fn create_system_tenant(
-    db: &impl TransactionTrait,
+    db: &impl crate::db::Transactional,
     config: &Config,
 ) -> Result<tenants::Model, DirectoryError> {
     let new = NewTenant {
@@ -77,7 +76,7 @@ pub(crate) async fn create_system_tenant(
 
 /// Callers validate the slug first.
 async fn insert_provisioned(
-    db: &impl TransactionTrait,
+    db: &impl crate::db::Transactional,
     config: &Config,
     new: NewTenant<'_>,
     is_system: bool,

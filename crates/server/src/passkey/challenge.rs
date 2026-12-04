@@ -1,11 +1,13 @@
 //! Single-use ceremony challenges (`webauthn_challenges`): 256 random bits
 //! handed to the browser as base64url, stored as SHA-256, valid 5 minutes,
-//! consumed by one atomic DELETE … RETURNING.
+//! consumed by a DELETE only one concurrent use can win ([`consume`]).
 
 use anyhow::Context;
 use chrono::Duration;
 use entity::{enums::WebauthnPurpose, webauthn_challenges};
-use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter,
+};
 use uuid::Uuid;
 
 use crate::secret;
@@ -80,7 +82,7 @@ pub async fn issue(
     Ok(challenge)
 }
 
-/// Atomically deletes and returns the challenge `challenge` if it is live
+/// Deletes and returns the challenge `challenge` if it is live
 /// and was issued for `scope` (purpose, tenant and transaction / user):
 /// of two concurrent uses exactly one gets it. A login challenge matches
 /// on the transaction only.
@@ -92,18 +94,31 @@ pub async fn consume(
 ) -> anyhow::Result<Option<webauthn_challenges::Model>> {
     use webauthn_challenges::Column;
     let now = chrono::Utc::now().fixed_offset();
-    let query = webauthn_challenges::Entity::delete_many()
-        .filter(Column::TenantId.eq(tenant_id))
-        .filter(Column::ChallengeHash.eq(secret::hash(challenge)))
-        .filter(Column::Purpose.eq(scope.purpose()))
-        .filter(Column::ExpiresAt.gt(now));
-    let query = match scope {
-        Scope::Login { tx_id, .. } => query.filter(Column::TxId.eq(tx_id)),
-        Scope::User { user_id, .. } => query.filter(Column::UserId.eq(user_id)),
+    let live = Condition::all()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::ChallengeHash.eq(secret::hash(challenge)))
+        .add(Column::Purpose.eq(scope.purpose()))
+        .add(Column::ExpiresAt.gt(now))
+        .add(match scope {
+            Scope::Login { tx_id, .. } => Column::TxId.eq(tx_id),
+            Scope::User { user_id, .. } => Column::UserId.eq(user_id),
+        });
+    let Some(row) = webauthn_challenges::Entity::find()
+        .filter(live.clone())
+        .one(conn)
+        .await
+        .context("looking up webauthn challenge")?
+    else {
+        return Ok(None);
     };
-    let rows = query
-        .exec_with_returning(conn)
+    // The DELETE is the single-use check (no `DELETE … RETURNING` on
+    // MySQL): of two concurrent uses that both read the row, only the one
+    // whose DELETE removed it gets it. The row never changes, so what was
+    // read is what was deleted.
+    let deleted = webauthn_challenges::Entity::delete_many()
+        .filter(live.add(Column::Id.eq(row.id)))
+        .exec(conn)
         .await
         .context("consuming webauthn challenge")?;
-    Ok(rows.into_iter().next())
+    Ok((deleted.rows_affected == 1).then_some(row))
 }
