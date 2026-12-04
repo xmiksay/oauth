@@ -2,9 +2,7 @@
 
 use axum::{extract::State, http::StatusCode};
 use entity::{enums::NotifyEvent, sessions, tenants, user_recovery_codes, user_totp, users};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -192,7 +190,7 @@ pub async fn reset_password(
     caller.require(Area::Directory, Access::Write)?;
     let chosen = ChosenPassword::new(body.password, body.must_change_password)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = lock_user(&txn, tenant_id, id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     let details = apply_password_reset(
@@ -256,7 +254,7 @@ pub async fn reset_mfa(
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = lock_user(&txn, caller.tenant_id(), id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     let details = apply_mfa_reset(
@@ -304,7 +302,7 @@ pub async fn revoke_sessions(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     find_user(&txn, tenant_id, id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     directory::revoke_credentials(&txn, &state.config.master_key, tenant_id, id, None).await?;

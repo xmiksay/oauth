@@ -14,7 +14,6 @@ use entity::{
 };
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, QueryFilter,
-    TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -137,7 +136,7 @@ pub async fn create(
 
     let keys = directory::generate_tenant_keys().await?;
     let one_time = Zeroizing::new(password::generate_one_time()?);
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let new = NewTenant {
         slug: &body.slug,
         display_name: &body.display_name,
@@ -293,7 +292,7 @@ pub async fn update(
             directory::ensure_slug_not_retired(&state.db, &tenant.slug).await?;
         }
     }
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let updated = save(&txn, &caller, &slug, &body).await?;
     txn.commit().await?;
     Ok(axum::Json(view(&state.config, &updated)))
@@ -337,7 +336,7 @@ pub async fn update_settings(
         logout_revokes_refresh_tokens: body.logout_revokes_refresh_tokens,
         allow_non_expiring_secrets: body.allow_non_expiring_secrets,
     };
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let updated = save(&txn, &caller, &caller.tenant.slug, &body).await?;
     txn.commit().await?;
     Ok(axum::Json(view(&state.config, &updated)))

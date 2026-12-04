@@ -8,7 +8,7 @@ use axum::{
 use entity::{enums::EmailTokenPurpose, user_recovery_codes, user_totp, users};
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, TransactionTrait,
+    QueryFilter,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -192,7 +192,7 @@ pub async fn create(
     let chosen = (!invite)
         .then(|| ChosenPassword::new(body.password, body.must_change_password))
         .transpose()?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = directory::create_user(
         &txn,
         caller.tenant_id(),
@@ -262,7 +262,7 @@ pub async fn update(
 ) -> AppResult<axum::Json<Value>> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = find_user(&txn, tenant_id, id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     let mut row: users::ActiveModel = user.clone().into();
@@ -306,7 +306,7 @@ pub async fn update(
     }
     row.updated_at = Set(chrono::Utc::now().fixed_offset());
     let updated = row.update(&txn).await.map_err(|err| {
-        if directory::violates_unique(&err, "users_tenant_email") {
+        if directory::violates_unique(&err, &crate::db::errors::USERS_TENANT_EMAIL) {
             AppError::from(DirectoryError::EmailTaken(
                 body.email.clone().unwrap_or_default(),
             ))
@@ -346,7 +346,7 @@ pub async fn remove(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = find_user(&txn, tenant_id, id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     ensure_not_last_global_admin(&txn, tenant_id, id).await?;

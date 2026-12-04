@@ -1,18 +1,20 @@
-//! Database connection and startup migrations; row locks ([`lock`]) and
-//! named locks ([`locks`]).
+//! Database connection and startup migrations; connecting and starting
+//! transactions ([`backend`]), row locks ([`lock`]) and named locks
+//! ([`locks`]).
 
+pub mod backend;
+pub mod errors;
 pub mod lock;
 pub mod locks;
 
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use anyhow::Context;
 use migration::{
     IntoSchemaManagerConnection, Migrator, MigratorTrait, SchemaManager, seaql_migrations,
 };
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     sea_query::{Asterisk, Query, SelectStatement},
 };
 
@@ -22,15 +24,7 @@ use crate::{
     directory::{self, builtin_apps},
 };
 
-pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
-    let mut opts = ConnectOptions::new(url);
-    opts.max_connections(20)
-        .connect_timeout(Duration::from_secs(10))
-        .sqlx_logging(false);
-    Database::connect(opts)
-        .await
-        .context("connecting to the database")
-}
+pub use backend::{begin, begin_guard, connect, now};
 
 /// Applies pending migrations inside one transaction holding the
 /// [`locks::MIGRATIONS`] lock (a row of the `locks` table, created first if
@@ -160,7 +154,7 @@ async fn begin_migrated(db: &DatabaseConnection) -> anyhow::Result<DatabaseTrans
     }
     // The first DDL of migrating, so its failure reads like one.
     ensure_locks_table(db).await.context("running migrations")?;
-    let txn = db.begin().await.context("starting migration transaction")?;
+    let txn = begin(db).await.context("starting migration transaction")?;
     locks::take(&txn, locks::MIGRATIONS)
         .await
         .context("acquiring migration lock")?;

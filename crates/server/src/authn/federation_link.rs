@@ -10,7 +10,7 @@ use entity::{
     enums::{NotifyEvent, Outcome as AuditOutcome},
     sessions, users,
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -130,7 +130,7 @@ pub async fn complete(
             return Ok(back(ctx, failed));
         }
     };
-    let txn = conn.begin().await?;
+    let txn = crate::db::begin(conn).await?;
     // Checked again where the link is written, with both rows locked: the
     // session may have been revoked, or the IdP repointed, during the
     // upstream exchange.

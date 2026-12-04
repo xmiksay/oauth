@@ -90,7 +90,9 @@ async fn insert_provisioned(
     // bootstrap advisory lock — acceptable for a one-shot CLI, and that lock
     // is exactly what serializes concurrent bootstraps.
     let keys = generate_tenant_keys().await?;
-    let txn = db.begin().await.context("starting tenant transaction")?;
+    let txn = crate::db::begin(db)
+        .await
+        .context("starting tenant transaction")?;
     let tenant = insert_rows(&txn, config, new, is_system, &keys).await?;
     txn.commit().await.context("committing tenant")?;
     Ok(tenant)
@@ -118,7 +120,7 @@ async fn insert_rows(
         .exec_with_returning(conn)
         .await
         .map_err(|err| {
-            if violates_unique(&err, "tenants_slug_key") {
+            if violates_unique(&err, &crate::db::errors::TENANTS_SLUG) {
                 DirectoryError::SlugTaken(new.slug.to_owned())
             } else {
                 anyhow::Error::new(err).context("inserting tenant").into()

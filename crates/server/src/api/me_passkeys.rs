@@ -8,7 +8,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::enums::WebauthnPurpose;
-use sea_orm::TransactionTrait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -112,7 +111,7 @@ pub async fn finish(
         passkey::verify_registration(&state.db, &rp, tenant_id, user_id, &registration)
             .await
             .map_err(passkey_error)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = lock_user(&txn, tenant_id, user_id).await?;
     let credential = store::insert(
         &txn,
@@ -155,7 +154,7 @@ pub async fn rename(
 ) -> AppResult<axum::Json<Value>> {
     let user_id = caller.user_id()?;
     let name = store::name(Some(&body.name)).map_err(passkey_error)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let credential = store::find_for_user(&txn, caller.tenant_id(), user_id, id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -191,7 +190,7 @@ pub async fn remove(
         return Err(AppError::NotFound);
     }
     body.verify(&state, &caller, &user).await?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = lock_user(&txn, tenant_id, user.id).await?;
     let credential = store::find_for_user(&txn, tenant_id, user.id, id)
         .await?

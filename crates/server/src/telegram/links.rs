@@ -68,7 +68,7 @@ pub async fn consume_code(
     let live = || {
         Condition::all()
             .add(Column::CodeHash.eq(secret::hash(code)))
-            .add(Expr::col(Column::ExpiresAt).gt(Expr::current_timestamp()))
+            .add(Expr::col(Column::ExpiresAt).gt(crate::db::now(conn)))
     };
     let Some(found) = telegram_link_codes::Entity::find()
         .filter(live())

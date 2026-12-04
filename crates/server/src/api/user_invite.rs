@@ -3,7 +3,7 @@
 
 use axum::{extract::State, http::StatusCode};
 use entity::{enums::EmailTokenPurpose, users};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::ConnectionTrait;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -99,7 +99,7 @@ pub async fn resend(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     require_email(&state)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // Locked: a concurrent invite acceptance can't slip between the check
     // and the new link.
     let user = lock_user(&txn, caller.tenant_id(), id).await?;

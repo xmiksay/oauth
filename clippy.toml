@@ -2,3 +2,12 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+
+# Transactions start through `oauth_server::db::begin` (`BEGIN IMMEDIATE` on
+# SQLite, so two writers never deadlock upgrading their read locks).
+disallowed-methods = [
+    { path = "sea_orm::TransactionTrait::begin", reason = "use db::begin (BEGIN IMMEDIATE on SQLite)" },
+    { path = "sea_orm::TransactionTrait::begin_with_config", reason = "use db::begin (BEGIN IMMEDIATE on SQLite)" },
+    { path = "sea_orm::TransactionTrait::transaction", reason = "use db::begin (BEGIN IMMEDIATE on SQLite)" },
+    { path = "sea_orm::TransactionTrait::transaction_with_config", reason = "use db::begin (BEGIN IMMEDIATE on SQLite)" },
+]

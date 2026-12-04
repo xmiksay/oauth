@@ -12,6 +12,13 @@
 //! transaction, a holder's uncommitted insert would make every other try
 //! wait for it instead of skipping. Use a name with one of the two only.
 //!
+//! On SQLite (single instance, writers serialized by `BEGIN IMMEDIATE`,
+//! see [`super::backend`]) a write transaction already excludes every
+//! other: [`take`] still creates and reads its row (inside the transaction,
+//! which holds the write lock), [`try_take`] always succeeds without
+//! touching the table — no other transaction can be holding the lock, and
+//! a leader-only guard transaction ([`super::begin_guard`]) must not write.
+//!
 //! Names: fixed ones below, per-tenant ones from [`per_tenant`]. A lock
 //! taken before any row lock of its transaction (all of them are, except
 //! where noted at the caller) can't close a deadlock with the global row
@@ -20,7 +27,8 @@
 use anyhow::Context;
 use entity::locks;
 use sea_orm::{
-    ActiveValue::Set, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    ActiveValue::Set, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    EntityTrait,
 };
 use uuid::Uuid;
 
@@ -52,12 +60,15 @@ pub async fn take(conn: &impl ConnectionTrait, name: &str) -> anyhow::Result<()>
 
 /// [`take`] without waiting: `false` (and nothing held in `txn`) while
 /// another transaction holds `name`. The row is created through `db`, not
-/// `txn`.
+/// `txn`. Always `true` on SQLite (module docs).
 pub async fn try_take(
     db: &DatabaseConnection,
     txn: &DatabaseTransaction,
     name: &str,
 ) -> anyhow::Result<bool> {
+    if txn.get_database_backend() == DbBackend::Sqlite {
+        return Ok(true);
+    }
     ensure_row(db, name).await?;
     let held = locks::Entity::find_by_id(name.to_owned())
         .lock_rows_skip_locked(txn.get_database_backend(), RowLock::Update)

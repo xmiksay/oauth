@@ -22,7 +22,7 @@ use entity::{
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
+    QuerySelect,
     sea_query::{Expr, ExprTrait, Query, SelectStatement},
 };
 use uuid::Uuid;
@@ -54,8 +54,7 @@ pub async fn run_once(
     if !config.email_enabled() {
         return Ok(None);
     }
-    let txn = db
-        .begin()
+    let txn = crate::db::begin(db)
         .await
         .context("starting secret expiry transaction")?;
     if !try_lock(db, &txn, SECRET_EXPIRY_LOCK).await? {

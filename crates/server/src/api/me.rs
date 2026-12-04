@@ -6,7 +6,7 @@ use axum::{extract::State, http::StatusCode};
 use entity::{applications, consent_grants, enums::NotifyEvent, sessions, users};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QueryOrder, TransactionTrait,
+    QueryOrder,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -82,7 +82,7 @@ pub async fn update(
         return Ok(axum::Json(me_view(&state, &caller, &user).await?));
     }
     row.updated_at = Set(chrono::Utc::now().fixed_offset());
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let updated = row.update(&txn).await?;
     caller
         .audit(
@@ -128,7 +128,7 @@ pub async fn change_password(
             "the new password must differ from the current one".into(),
         ));
     }
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     directory::set_password_keeping(
         &txn,
         &state.config.master_key,
@@ -183,7 +183,7 @@ pub async fn revoke_session(
 ) -> AppResult<StatusCode> {
     let user_id = caller.user_id()?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // Ownership first: only the caller's own session is queued and ended.
     sessions::Entity::find_by_id(id)
         .filter(sessions::Column::TenantId.eq(tenant_id))
@@ -214,7 +214,7 @@ pub async fn revoke_all_sessions(
     caller: Caller,
 ) -> AppResult<StatusCode> {
     let user_id = caller.user_id()?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     directory::revoke_credentials(
         &txn,
         &state.config.master_key,
@@ -286,7 +286,7 @@ pub async fn revoke_consent(
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
     let user_id = caller.user_id()?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let grant = consent_grants::Entity::find_by_id(id)
         .filter(consent_grants::Column::TenantId.eq(caller.tenant_id()))
         .filter(consent_grants::Column::UserId.eq(user_id))

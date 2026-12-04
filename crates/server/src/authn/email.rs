@@ -18,7 +18,6 @@ use entity::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -119,7 +118,7 @@ pub(super) async fn set_password_by_link(
     limit_links(ctx).await?;
     password::validate(&body.new_password)?;
     let tenant_id = ctx.tenant.id;
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     let token = tokens::consume(&txn, tenant_id, &body.token, &[purpose])
         .await?
         .ok_or(AuthnError::InvalidLink)?;
@@ -199,7 +198,7 @@ pub async fn verify(
     let ctx = Ctx::new(&state, &tenant, ip, &headers);
     limit_links(&ctx).await?;
     let purposes = [EmailTokenPurpose::Verify, EmailTokenPurpose::Change];
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let token = tokens::consume(&txn, tenant.id, &body.token, &purposes)
         .await?
         .ok_or(AuthnError::InvalidLink)?;
@@ -215,7 +214,7 @@ pub async fn verify(
         row.updated_at = Set(Utc::now().fixed_offset());
     }
     let updated = row.update(&txn).await.map_err(|err| {
-        if directory::violates_unique(&err, "users_tenant_email") {
+        if directory::violates_unique(&err, &crate::db::errors::USERS_TENANT_EMAIL) {
             AuthnError::Conflict("that email address is already in use".into())
         } else {
             err.into()

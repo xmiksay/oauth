@@ -10,7 +10,7 @@ use entity::{
     enums::{LoginStage, Outcome as AuditOutcome},
     users,
 };
-use sea_orm::{ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, EntityTrait};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -134,7 +134,7 @@ async fn finish(
     user: &users::Model,
 ) -> AuthnResult<Outcome> {
     let config = &ctx.state.config;
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     // Before the transaction row: IdP rows are always locked first.
     if let Some(idp_id) = super::federation_pending::lock_first(&txn, ctx, &tx.row).await? {
         drop(txn);

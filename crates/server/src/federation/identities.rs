@@ -140,10 +140,7 @@ pub async fn touch(
     email: Option<&str>,
 ) -> anyhow::Result<bool> {
     let result = user_identities::Entity::update_many()
-        .col_expr(
-            user_identities::Column::LastUsedAt,
-            Expr::current_timestamp(),
-        )
+        .col_expr(user_identities::Column::LastUsedAt, crate::db::now(conn))
         .col_expr(
             user_identities::Column::Email,
             Expr::value(email.and_then(profile::clean_email)),

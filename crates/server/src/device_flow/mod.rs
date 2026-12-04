@@ -285,7 +285,7 @@ pub async fn consume(conn: &impl ConnectionTrait, id: Uuid) -> anyhow::Result<()
     device_authorizations::Entity::update_many()
         .col_expr(
             device_authorizations::Column::ConsumedAt,
-            Expr::current_timestamp(),
+            crate::db::now(conn),
         )
         .filter(device_authorizations::Column::Id.eq(id))
         .exec(conn)

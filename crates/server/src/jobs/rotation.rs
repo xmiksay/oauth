@@ -21,7 +21,7 @@ use entity::{
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect,
-    TransactionTrait, sea_query::Expr,
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -78,7 +78,9 @@ pub async fn run_once(
 ) -> anyhow::Result<Option<Report>> {
     // The lock transaction only holds the leader lock; each tenant rotates
     // in its own transaction so one failing tenant doesn't block the rest.
-    let lock = db.begin().await.context("starting rotation transaction")?;
+    let lock = crate::db::begin_guard(db)
+        .await
+        .context("starting rotation transaction")?;
     if !try_lock(db, &lock, ROTATION_LOCK).await? {
         return Ok(None);
     }
@@ -117,7 +119,9 @@ async fn rotate_tenant(
     tenant_id: Uuid,
     now: DateTime<FixedOffset>,
 ) -> anyhow::Result<Vec<Action>> {
-    let txn = db.begin().await.context("starting tenant rotation")?;
+    let txn = crate::db::begin(db)
+        .await
+        .context("starting tenant rotation")?;
     let mut actions = Vec::with_capacity(ALGS.len());
     for alg in ALGS {
         actions.push(rotate(&txn, config, tenant_id, alg, now).await?);

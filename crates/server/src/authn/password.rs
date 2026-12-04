@@ -9,7 +9,6 @@ use entity::{
     enums::{LoginStage, NotifyEvent, Outcome as AuditOutcome},
     users,
 };
-use sea_orm::TransactionTrait;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::OnceCell;
@@ -189,7 +188,7 @@ pub async fn change(
     // The update and the revocation of the user's other sessions and tokens
     // commit together. (`set_password` hashes before its first statement, so
     // no row lock is held during argon2.)
-    let txn = conn.begin().await?;
+    let txn = crate::db::begin(conn).await?;
     directory::set_password(
         &txn,
         &state.config.master_key,

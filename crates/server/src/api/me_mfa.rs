@@ -12,8 +12,7 @@ use axum::{extract::State, http::StatusCode};
 use entity::{enums::NotifyEvent, user_recovery_codes, user_totp, users};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait,
-    sea_query::Expr,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -201,7 +200,7 @@ pub(crate) async fn activate(
     let step = totp::verify_code(&secret, code, now, None)
         .ok_or_else(|| AppError::BadRequest("invalid code".into()))?;
     let confirmed = user_totp::Entity::update_many()
-        .col_expr(user_totp::Column::ConfirmedAt, Expr::current_timestamp())
+        .col_expr(user_totp::Column::ConfirmedAt, crate::db::now(txn))
         .col_expr(user_totp::Column::LastUsedStep, Expr::value(step))
         .filter(user_totp::Column::UserId.eq(user.id))
         .filter(user_totp::Column::SecretEnc.eq(pending.secret_enc.clone()))
@@ -265,7 +264,7 @@ pub async fn confirm_totp(
     {
         return Err(AppError::RateLimited { retry_after });
     }
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let codes = activate(&txn, &state.config.master_key, &user, &pending, &body.code).await?;
     caller
         .audit(
@@ -293,7 +292,7 @@ pub async fn remove_totp(
         return Err(AppError::NotFound);
     }
     body.verify(&state, &caller, &user).await?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     delete_mfa(&txn, user.tenant_id, user.id).await?;
     caller
         .audit(
@@ -323,7 +322,7 @@ pub async fn regenerate_recovery_codes(
         ));
     }
     body.verify(&state, &caller, &user).await?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let codes = replace_recovery_codes(&txn, user.tenant_id, user.id).await?;
     caller
         .audit(

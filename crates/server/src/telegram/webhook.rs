@@ -19,7 +19,7 @@ use entity::{
     enums::{NotifyEvent, Outcome},
     tenants, users,
 };
-use sea_orm::{ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, EntityTrait};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -142,7 +142,7 @@ async fn record(
 }
 
 async fn start(state: &AppState, incoming: &Incoming, code: &str) -> anyhow::Result<String> {
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let Some((tenant_id, user_id)) = links::consume_code(&txn, code).await? else {
         return Ok(INVALID_CODE.to_owned());
     };
@@ -164,7 +164,7 @@ async fn start(state: &AppState, incoming: &Incoming, code: &str) -> anyhow::Res
 }
 
 async fn stop(state: &AppState, chat_id: i64) -> anyhow::Result<String> {
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let mut unlinked = 0;
     for owner in links::links_of_chat(&txn, chat_id).await? {
         links::unlink(&txn, owner.0, owner.1).await?;

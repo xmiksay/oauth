@@ -2,7 +2,9 @@
 
 Each tick runs inside a transaction that tries the job's named lock
 (`jobs::try_lock` → `db::locks::try_take`: its `locks` row `FOR UPDATE SKIP
-LOCKED`) — one replica works, the others skip.
+LOCKED`) — one replica works, the others skip. On SQLite (single instance)
+the try always succeeds and the job's write transactions simply queue behind
+any other writer ([architecture.md](architecture.md#locks-dblock-dblocks)).
 
 Spawned by `serve::run_with` after migrations; stop on the shutdown token (a run in progress finishes first).
 

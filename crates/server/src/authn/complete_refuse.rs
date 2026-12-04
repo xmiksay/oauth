@@ -7,7 +7,7 @@ use entity::{
     enums::{LoginStage, Outcome as AuditOutcome},
     users,
 };
-use sea_orm::{DatabaseTransaction, TransactionTrait};
+use sea_orm::DatabaseTransaction;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -81,7 +81,7 @@ pub(super) async fn refuse_disabled(
     from: LoginStage,
     user_id: Uuid,
 ) -> AuthnResult<Outcome> {
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     claim(&txn, ctx, tx, from, user_id, "account_disabled").await?;
     let details = json!({ "reason": "disabled" });
     ctx.audit_sign_in(&txn, Some(user_id), AuditOutcome::Failure, details)
@@ -102,7 +102,7 @@ pub(super) async fn close(
     user_id: Uuid,
     reason: &'static str,
 ) -> AuthnResult<()> {
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     claim(&txn, ctx, tx, from, user_id, reason).await?;
     txn.commit().await?;
     Ok(())

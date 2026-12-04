@@ -16,7 +16,6 @@ use std::net::IpAddr;
 
 use anyhow::Context;
 use entity::enums::{EmailTokenPurpose, Outcome};
-use sea_orm::TransactionTrait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -99,9 +98,7 @@ async fn send_reset(
     ip: Option<IpAddr>,
     email: &str,
 ) -> anyhow::Result<()> {
-    let txn = state
-        .db
-        .begin()
+    let txn = crate::db::begin(&state.db)
         .await
         .context("starting reset transaction")?;
     let Some(user) = directory::find_user_by_email(&txn, tenant.id, email)

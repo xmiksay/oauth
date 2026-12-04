@@ -18,7 +18,7 @@ use entity::{
     enums::{LoginStage, NotifyEvent, Outcome as AuditOutcome, WebauthnPurpose},
     users,
 };
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::ConnectionTrait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -169,7 +169,7 @@ pub async fn confirm_totp(
     let pending = me_mfa::pending_enrollment(&state.db, &user)
         .await
         .map_err(enroll_error)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let key = &state.config.master_key;
     let codes = match me_mfa::activate(&txn, key, &user, &pending, &body.code).await {
         Ok(codes) => codes,
@@ -275,7 +275,7 @@ pub async fn passkey(
                 return Err(registration_error(err));
             }
         };
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let credential = store::insert(
         &txn,
         NewCredential {

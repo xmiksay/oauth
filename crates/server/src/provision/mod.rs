@@ -26,7 +26,7 @@ pub mod spec;
 mod users;
 
 use anyhow::Context;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::DatabaseConnection;
 
 use crate::{config::Config, db, directory};
 pub use spec::{Spec, parse};
@@ -73,7 +73,9 @@ pub async fn run(
     env: Env<'_>,
 ) -> anyhow::Result<Report> {
     db::ensure_migrated(db).await?;
-    let txn = db.begin().await.context("starting apply transaction")?;
+    let txn = crate::db::begin(db)
+        .await
+        .context("starting apply transaction")?;
     let tenant = directory::find_tenant_by_slug(&txn, &spec.tenant)
         .await?
         .with_context(|| {

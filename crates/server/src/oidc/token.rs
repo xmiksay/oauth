@@ -13,7 +13,7 @@ use axum::{
 };
 use chrono::Duration;
 use entity::{applications, authorization_codes, enums::ClientType, users};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use super::{
@@ -217,7 +217,7 @@ async fn authorization_code(
     // Consume and issue in ONE transaction: a concurrent redemption blocks
     // on the code's row lock until we commit, then finds it consumed and
     // revokes what we issued — no token of a replayed code survives.
-    let txn = conn.begin().await?;
+    let txn = crate::db::begin(conn).await?;
     // `user` was read before the lock: a disable that committed meanwhile
     // shows only here. `record_client` below takes the same lock and would
     // refuse too, but as "session ended"; this extra round trip is there

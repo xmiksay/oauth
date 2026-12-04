@@ -15,7 +15,6 @@ use entity::{
 };
 use sea_orm::{
     ActiveEnum, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    TransactionTrait,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -211,7 +210,7 @@ pub async fn create(
     apply(&state.config, &mut row, &body, &mut secret)?;
     seal(&state.config, &mut row, tenant_id, id, secret)?;
     idp_rules::check_secret(&row)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     if let Set(domains) = &row.email_domains {
         ensure_domains_free(&txn, tenant_id, id, domains).await?;
     }
@@ -245,7 +244,7 @@ pub async fn update(
 ) -> AppResult<axum::Json<Value>> {
     caller.require(Area::IdentityProviders, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let idp = lock(&txn, tenant_id, id).await?;
     let prepared = idp_update::prepare(&state.config, &idp, &body)?;
     if prepared.fields.is_empty() {
@@ -284,7 +283,7 @@ pub async fn remove(
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::IdentityProviders, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let idp = lock(&txn, caller.tenant_id(), id).await?;
     let details = delete_locked(&txn, &idp, caller.actor(), caller.ip).await?;
     caller

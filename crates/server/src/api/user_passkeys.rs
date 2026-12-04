@@ -2,7 +2,6 @@
 //! Removal follows the same last-sign-in-method rule as self-service.
 
 use axum::{extract::State, http::StatusCode};
-use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -43,7 +42,7 @@ pub async fn remove(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = lock_user(&txn, tenant_id, id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     let credential = store::find_for_user(&txn, tenant_id, id, passkey_id)

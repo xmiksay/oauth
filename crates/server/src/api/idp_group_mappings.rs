@@ -13,7 +13,6 @@ use axum::{
 use entity::{groups, idp_group_mappings};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -126,7 +125,7 @@ pub async fn create(
     let claim = claim_name(&body.claim)?;
     let value = claim_value(&body.value)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let idp = lock(&txn, tenant_id, idp_id).await?;
     if kinds::any_tenant(&idp.issuer, &idp.allowed_tenants) {
         return Err(AppError::BadRequest(
@@ -184,7 +183,7 @@ pub async fn remove(
 ) -> AppResult<StatusCode> {
     caller.require(Area::IdentityProviders, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     lock(&txn, tenant_id, idp_id).await?;
     let mapping = idp_group_mappings::Entity::find_by_id(id)
         .filter(idp_group_mappings::Column::TenantId.eq(tenant_id))

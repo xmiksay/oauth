@@ -23,7 +23,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::{applications, sessions};
-use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::{
@@ -179,7 +178,7 @@ async fn end_session(
     current: Option<&sessions::Model>,
 ) -> OAuthResult<HeaderValue> {
     if let Some(current) = current {
-        let txn = state.db.begin().await?;
+        let txn = crate::db::begin(&state.db).await?;
         let ended = backchannel::Ended::Session(current.id);
         backchannel::queue(&txn, &state.config.master_key, tenant.id, ended).await?;
         if tenant.logout_revokes_refresh_tokens {

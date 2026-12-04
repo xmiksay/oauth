@@ -3,7 +3,7 @@
 
 use axum::{extract::State, http::StatusCode};
 use entity::enums::{EmailTokenPurpose, NotifyEvent};
-use sea_orm::{ActiveEnum, TransactionTrait};
+use sea_orm::ActiveEnum;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -55,7 +55,7 @@ pub async fn send_verification(
         ));
     }
     limit_mail(&state, &caller).await?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let purpose = EmailTokenPurpose::Verify;
     links::send(&txn, &state.config, &caller.tenant, &user, purpose, None).await?;
     caller
@@ -106,7 +106,7 @@ pub async fn change_email(
     }
     // No "taken" check here: a 409 would let a signed-in user probe which
     // addresses have accounts. Applying the link enforces uniqueness (409).
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let purpose = EmailTokenPurpose::Change;
     links::send(
         &txn,
@@ -200,7 +200,7 @@ pub async fn update_notifications(
     if changed.is_empty() {
         return Ok(axum::Json(prefs_view(&state, &caller, &current).await?));
     }
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     notify::set_prefs(&txn, tenant_id, user_id, &changed).await?;
     let events: Vec<String> = changed.iter().map(|p| p.event.to_value()).collect();
     caller

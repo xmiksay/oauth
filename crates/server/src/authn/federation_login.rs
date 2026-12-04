@@ -11,7 +11,7 @@ use entity::{
     enums::{IdpPolicy, LoginStage, Outcome as AuditOutcome},
     identity_providers, user_identities, users,
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::json;
 
 use super::{
@@ -158,7 +158,7 @@ async fn resolve(
                 name: claims.name.clone(),
                 mapped: claims.mapped.clone(),
             };
-            let txn = conn.begin().await?;
+            let txn = crate::db::begin(conn).await?;
             if idps::lock_current(&txn, tenant_id, idp.id, idp.generation)
                 .await?
                 .is_none()
@@ -251,7 +251,7 @@ async fn sign_in(
     identity: &user_identities::Model,
     user: users::Model,
 ) -> AuthnResult<Resolved> {
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     // Same configuration, and the identity still linked (a repoint unlinks).
     let current = idps::lock_current(&txn, ctx.tenant.id, idp.id, idp.generation).await?;
     // Then the user (IdP → user → …, `backchannel::lock_user`): the identity
@@ -290,7 +290,7 @@ async fn sync_profile(
     let Some(name) = name.filter(|n| *n != user.display_name) else {
         return Ok(user);
     };
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     let mut row: users::ActiveModel = user.into();
     row.display_name = sea_orm::ActiveValue::Set(name);
     row.updated_at = sea_orm::ActiveValue::Set(Utc::now().fixed_offset());
@@ -321,7 +321,7 @@ async fn jit(
         .as_deref()
         .filter(|n| directory::display_name(n, "user").is_ok())
         .unwrap_or(email);
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     if idps::lock_current(&txn, ctx.tenant.id, idp.id, idp.generation)
         .await?
         .is_none()

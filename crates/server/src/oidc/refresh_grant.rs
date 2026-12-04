@@ -7,7 +7,7 @@
 use std::{collections::HashMap, net::IpAddr};
 
 use entity::{applications, enums::NotifyEvent, refresh_tokens, users};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use super::{
@@ -95,7 +95,7 @@ pub async fn grant(
     // It opens before the scope checks so another resource's consent is read
     // under lock (`mrrt::resolve`); a request rejected before `mark_rotated`
     // rolls back and does not burn the token.
-    let txn = conn.begin().await?;
+    let txn = crate::db::begin(conn).await?;
     // The user first (global order user → application → consent / session
     // → tokens, see `backchannel::lock_user`): `mrrt::resolve` locks consent rows, which
     // deleting the user (holding it `FOR UPDATE`) cascades to.

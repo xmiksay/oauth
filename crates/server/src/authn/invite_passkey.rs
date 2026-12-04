@@ -10,9 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::{email_tokens, enums::EmailTokenPurpose, users};
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -122,7 +120,7 @@ pub async fn accept(
         passkey::verify_registration(&state.db, &rp, tenant.id, peeked.user_id, &registration)
             .await
             .map_err(registration_error)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let token = tokens::consume(&txn, tenant.id, &body.token, &INVITE)
         .await?
         .filter(|t| t.id == peeked.id)

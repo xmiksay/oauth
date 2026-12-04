@@ -114,7 +114,7 @@ pub async fn mark_rotated(
         .and_where(Column::RevokedAt.is_not_null())
         .to_owned();
     let result = refresh_tokens::Entity::update_many()
-        .col_expr(Column::RotatedAt, Expr::current_timestamp())
+        .col_expr(Column::RotatedAt, crate::db::now(conn))
         .filter(Column::Id.eq(id))
         .filter(Column::RotatedAt.is_null())
         .filter(Column::RevokedAt.is_null())
@@ -151,7 +151,7 @@ async fn revoke_until_stable(
 ) -> anyhow::Result<()> {
     for _ in 0..MAX_REVOKE_PASSES {
         let result = refresh_tokens::Entity::update_many()
-            .col_expr(refresh_tokens::Column::RevokedAt, Expr::current_timestamp())
+            .col_expr(refresh_tokens::Column::RevokedAt, crate::db::now(conn))
             .filter(refresh_tokens::Column::RevokedAt.is_null())
             .filter(matching.clone())
             .exec(conn)

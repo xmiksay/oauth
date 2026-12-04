@@ -9,7 +9,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::enums::Outcome as AuditOutcome;
-use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -132,7 +131,7 @@ pub async fn unlink(
         .await?
         .ok_or(AppError::NotFound)?;
     body.verify(&state, &caller, &user).await?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // Locked: two concurrent unlinks can't both pass the last-method check.
     let user = lock_user(&txn, user.tenant_id, user.id).await?;
     user_identities::unlink(&txn, &caller, &user, id, "me").await?;

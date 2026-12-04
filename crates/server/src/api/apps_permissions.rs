@@ -11,7 +11,7 @@ use axum::{
 use entity::{app_required_permissions as arp, app_roles, app_scopes, applications};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, TransactionTrait,
+    QueryOrder,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -173,7 +173,7 @@ pub async fn create(
     Json(body): Json<CreatePermission>,
 ) -> AppResult<Response> {
     caller.require(Area::Applications, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let tenant_id = caller.tenant_id();
     let app = lock_app(&txn, tenant_id, app_id).await?;
     ensure_not_builtin(&app)?;
@@ -234,7 +234,7 @@ pub async fn remove(
     Path((app_id, permission_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Applications, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = find_app(&txn, caller.tenant_id(), app_id).await?;
     ensure_not_builtin(&app)?;
     let removed = arp::Entity::delete_many()

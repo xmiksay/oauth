@@ -11,7 +11,7 @@ use axum::{
     http::StatusCode,
 };
 use entity::{tenants, users as user_entity};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::ConnectionTrait;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -100,7 +100,7 @@ pub async fn reset_password(
     let body = body.map_err(|r| AppError::from_body_rejection(r.status(), r.body_text()))?;
     parse_reset_body(&body)?;
     let chosen = ChosenPassword::new(None, None)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let tenant = target_tenant(&txn, &slug).await?;
     let user = lock_user(&txn, tenant.id, id).await?;
     let details = apply_password_reset(
@@ -130,7 +130,7 @@ pub async fn reset_mfa(
     SystemAdmin(caller): SystemAdmin,
     Path((slug, id)): Path<(String, Uuid)>,
 ) -> AppResult<StatusCode> {
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let tenant = target_tenant(&txn, &slug).await?;
     let user = lock_user(&txn, tenant.id, id).await?;
     let details =

@@ -7,7 +7,7 @@
 
 use axum::{extract::State, http::StatusCode};
 use entity::{app_role_assignments as ara, app_roles, consent_grants};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -123,7 +123,7 @@ pub async fn grant(
 ) -> AppResult<axum::Json<Value>> {
     caller.require(Area::Applications, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // Both apps before the grant row the upsert may lock: the role
     // assignment inserts below reach them through FK checks, and deleting an
     // app locks it before cascading to its grants (`backchannel::lock_apps`).
@@ -234,7 +234,7 @@ pub async fn revoke(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Applications, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let grant = consent_grants::Entity::find_by_id(id)
         .filter(consent_grants::Column::TenantId.eq(tenant_id))
         .one(&txn)

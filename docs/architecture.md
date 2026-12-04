@@ -34,15 +34,51 @@ the CORS origin index of apps written before it existed; a no-op once in line).
 (`directory::reconcile_system_slug`: refuse a mismatch, or rename + audit with
 `SYSTEM_TENANT_RENAME=1`, [deploy.md](deploy.md#system-tenant-slug)) before the slug and URI checks.
 
-State lives only in PostgreSQL (sessions, codes, login transactions, rate
-limits). Multiple replicas are safe: migrations serialize on the `migrations`
-named lock, background jobs run each tick inside a transaction that tries
-their named lock (`SKIP LOCKED`) — one replica works, the others skip.
+State lives only in the database (sessions, codes, login transactions, rate
+limits): PostgreSQL or SQLite, picked by `DATABASE_URL`'s scheme
+(`db::backend::connect`). With Postgres multiple replicas are safe:
+migrations serialize on the `migrations` named lock, background jobs run each
+tick inside a transaction that tries their named lock (`SKIP LOCKED`) — one
+replica works, the others skip. SQLite is single-instance only (below).
 
 ### Locks (`db::lock`, `db::locks`)
 
 No SQL is written by hand: every query is a sea-orm / sea-query builder, so
-the dialect is the backend's (Postgres today; SQLite and MySQL 8 next).
+the dialect is the backend's (Postgres and SQLite; MySQL 8 next).
+
+- **Transactions** start only through `db::begin` (`clippy.toml` disallows
+  `TransactionTrait::begin` / `transaction`): `BEGIN IMMEDIATE` on SQLite,
+  a plain `BEGIN` elsewhere. SQLite has one writer at a time; a deferred
+  transaction takes the write lock only at its first write, and two that
+  both read first deadlock (each holds a snapshot the other's commit
+  invalidates, so one fails with `SQLITE_BUSY` instead of waiting). Taking
+  the lock at `BEGIN`, writers queue in the busy handler
+  (`db::backend::SQLITE_BUSY_TIMEOUT`, 10 s) before they read anything;
+  reads outside a transaction never wait (WAL). The pool has several
+  connections, so a transaction must never wait on a write through another
+  connection (`db` instead of its `txn`) — that write would wait for the
+  transaction's own lock until the timeout. `db::begin_guard` is the one
+  deferred exception: a job transaction that only holds a leader lock while
+  the work runs in transactions of its own (`jobs::rotation`). Connections
+  run with `foreign_keys = ON` (every FK and cascade holds), WAL,
+  `synchronous = NORMAL`, and create the file on first start; an in-memory
+  database is refused (each pooled connection would get its own).
+- **Time in SQL** is `db::now(conn)`: `CURRENT_TIMESTAMP` on Postgres, the
+  application's UTC clock as a bound value on SQLite, which stores
+  timestamps as RFC 3339 text that `CURRENT_TIMESTAMP`'s
+  `YYYY-MM-DD HH:MM:SS` would not compare with. For the same reason a
+  timestamp compared or ordered in SQL (`expires_at`, `audit_events.at`,
+  `outbox.next_attempt_at`, `signing_keys.created_at`, ...) is always
+  written by the application, never left to its `CURRENT_TIMESTAMP`
+  default (those columns are only read back as values).
+- **Constraint errors** (`db::errors`): the kind from sqlx's `ErrorKind`
+  (SQLSTATE on Postgres, the extended result code on SQLite); the unique key
+  a handler maps to a 409 is a `UniqueKey` (constraint name for Postgres,
+  table + columns for SQLite's `UNIQUE constraint failed: t.a, t.b`).
+- **Search** (`api::search`) is `LOWER(col) LIKE` with the term folded in
+  Rust. SQLite's `LOWER` and `LIKE` fold ASCII only, so there a search
+  matches non-ASCII letters case-sensitively (`Ž` ≠ `ž`); uniqueness and
+  lookups use the stored keys folded in Rust and are unaffected.
 
 - **Row locks** go through ONE helper, `db::lock` (`RowLock` +
   `LockRows::lock_rows(backend, …)` / `lock_rows_skip_locked`, `db::lock::apply`
@@ -50,8 +86,8 @@ the dialect is the backend's (Postgres today; SQLite and MySQL 8 next).
   (`Update`, `NoKeyUpdate`, `Share`, `KeyShare` = `FOR UPDATE` / `FOR NO KEY
   UPDATE` / `FOR SHARE` / `FOR KEY SHARE`); MySQL maps `NoKeyUpdate` → update
   and `KeyShare` → share; SQLite has no row locks (a write transaction holds
-  the database). The global lock order is unchanged: IdP → user →
-  application → consent / session → tokens.
+  the database, so every lock is implied). The global lock order is
+  unchanged: IdP → user → application → consent / session → tokens.
 - **Named locks** (`db::locks`) replaced Postgres advisory locks: one row per
   name in the `locks` table (`name varchar(128)` primary key), created on
   first use (insert, conflict ignored) and never deleted. `take` holds it
@@ -59,7 +95,10 @@ the dialect is the backend's (Postgres today; SQLite and MySQL 8 next).
   row in that transaction); `try_take` uses `FOR UPDATE SKIP LOCKED` (skips
   while held) and creates the row autocommitted first, so a holder's
   uncommitted insert never makes a try wait.
-  Commit, rollback or a lost connection release it. Names: `migrations`,
+  Commit, rollback or a lost connection release it. On SQLite `take` still
+  writes and reads its row inside the (already exclusive) write
+  transaction, and `try_take` always succeeds without touching the table:
+  single instance, and no other write transaction can run meanwhile. Names: `migrations`,
   `bootstrap`, `job:sweeper`, `job:rotation`, `job:secret-expiry`,
   `outbox:{email,telegram,backchannel}` (try), and per tenant
   (`db::locks::per_tenant`) `apply:<id>`, `group-nesting:<id>`,
@@ -442,7 +481,8 @@ Multi-stage `Dockerfile` (node 22 → rust 1.99.0 → debian bookworm-slim, uid
 are Argo CD Applications of chart `oauth` in the deploy repo; their Secrets
 live in the ansible repo); the requirements any deployment must meet (apex + wildcard
 host and TLS, `Host` passed unchanged, probes, metrics port, Secret vs config
-env, one database, migrations on startup, replicas) are in
+env, one database (Postgres, or SQLite for a single instance), migrations
+on startup, replicas) are in
 [deploy.md](deploy.md#deployment-requirements), and
 [examples/k8s.yml](examples/k8s.yml) is a non-authoritative Kubernetes example.
 CI builds the image on

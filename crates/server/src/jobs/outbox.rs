@@ -22,7 +22,7 @@ use chrono::{DateTime, Duration, FixedOffset};
 use entity::{enums::Channel, outbox, tenants};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
+    QueryOrder, QuerySelect,
     sea_query::{Condition, Expr, ExprTrait},
 };
 use tokio_util::sync::CancellationToken;
@@ -133,7 +133,7 @@ pub async fn claim(
     channel: Channel,
 ) -> anyhow::Result<Option<Vec<outbox::Model>>> {
     let policy = policy(channel);
-    let txn = db.begin().await.context("starting outbox claim")?;
+    let txn = crate::db::begin(db).await.context("starting claim")?;
     if !try_lock(db, &txn, policy.lock).await? {
         return Ok(None);
     }

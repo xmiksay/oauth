@@ -10,9 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::{app_role_assignments as ara, app_roles, applications, enums::member_type};
-use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -205,7 +203,7 @@ pub async fn create(
     caller.require(Area::Applications, Access::Write)?;
     let principal = Principal::parse(&body.principal_type, body.principal_id)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let role = app_roles::Entity::find_by_id(body.app_role_id)
         .filter(app_roles::Column::TenantId.eq(tenant_id))
         .one(&txn)
@@ -240,7 +238,7 @@ pub async fn remove(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Applications, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let assignment = ara::Entity::find_by_id(id)
         .filter(ara::Column::TenantId.eq(tenant_id))
         .one(&txn)

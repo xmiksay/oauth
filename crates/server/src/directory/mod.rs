@@ -11,8 +11,6 @@ mod system_tenant;
 mod tenants;
 mod users;
 
-use sea_orm::{DbErr, RuntimeErr, sqlx};
-
 use crate::error::AppError;
 
 pub use retired_slugs::{
@@ -57,38 +55,7 @@ impl From<DirectoryError> for AppError {
     }
 }
 
-const PG_UNIQUE_VIOLATION: &str = "23505";
-const PG_FOREIGN_KEY_VIOLATION: &str = "23503";
-
-/// The Postgres error behind `err`, if the statement reached the database.
-fn pg_error(err: &DbErr) -> Option<&dyn sqlx::error::DatabaseError> {
-    match err {
-        DbErr::Exec(RuntimeErr::SqlxError(e)) | DbErr::Query(RuntimeErr::SqlxError(e)) => {
-            match e.as_ref() {
-                sqlx::Error::Database(db) => Some(db.as_ref()),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// True if `err` violated the unique index / constraint named `name`
-/// (structured SQLSTATE + constraint name, not message matching).
-pub(crate) fn violates_unique(err: &DbErr, name: &str) -> bool {
-    pg_error(err).is_some_and(|e| {
-        e.code().as_deref() == Some(PG_UNIQUE_VIOLATION) && e.constraint() == Some(name)
-    })
-}
-
-pub(crate) fn violates_foreign_key(err: &DbErr) -> bool {
-    pg_error(err).is_some_and(|e| e.code().as_deref() == Some(PG_FOREIGN_KEY_VIOLATION))
-}
-
-/// True if `err` violated any unique index / constraint.
-pub(crate) fn violates_any_unique(err: &DbErr) -> bool {
-    pg_error(err).is_some_and(|e| e.code().as_deref() == Some(PG_UNIQUE_VIOLATION))
-}
+pub(crate) use crate::db::errors::{violates_any_unique, violates_foreign_key, violates_unique};
 
 /// Invisible formatting characters (Unicode `Cf`) usable for spoofing:
 /// bidi overrides/isolates (e.g. U+202E flips displayed text) and zero-width

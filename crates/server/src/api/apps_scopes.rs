@@ -10,7 +10,7 @@ use axum::{
 use entity::{StringList, app_scopes, applications, consent_grants};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, TransactionTrait,
+    QueryFilter, QueryOrder,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -81,7 +81,7 @@ pub async fn create_scope(
         .ok_or_else(|| AppError::BadRequest("value is required".into()))?;
     validate::scope_value(&value)?;
     let description = validate::opt_description(body.description.as_deref())?.unwrap_or_default();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = writable_app(&txn, &caller, app_id).await?;
     let admin = body.admin_consent_required.unwrap_or(false);
     let scope = insert_scope(&txn, &app, value, description, admin, false).await?;
@@ -123,7 +123,7 @@ pub async fn update_scope(
         .as_deref()
         .map(validate::description)
         .transpose()?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = writable_app(&txn, &caller, app_id).await?;
     let scope = find_scope(&txn, app.id, scope_id).await?;
     let mut row: app_scopes::ActiveModel = scope.clone().into();
@@ -149,7 +149,7 @@ pub async fn remove_scope(
     Path((app_id, scope_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Applications, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = writable_app(&txn, &caller, app_id).await?;
     let scope = find_scope(&txn, app.id, scope_id).await?;
     delete_scope(&txn, &app, &scope).await?;

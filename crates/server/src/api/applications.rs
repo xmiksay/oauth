@@ -16,7 +16,6 @@ use entity::{
 };
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DbErr, EntityTrait, QueryFilter,
-    TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -121,9 +120,9 @@ pub async fn get(
 }
 
 pub(crate) fn map_write_error(err: DbErr) -> AppError {
-    if directory::violates_unique(&err, "applications_tenant_id_client_id_key") {
+    if directory::violates_unique(&err, &crate::db::errors::APPLICATIONS_CLIENT_ID) {
         AppError::Conflict("client_id is already taken in this tenant".into())
-    } else if directory::violates_unique(&err, "applications_tenant_id_identifier_uri_key") {
+    } else if directory::violates_unique(&err, &crate::db::errors::APPLICATIONS_IDENTIFIER_URI) {
         AppError::Conflict("identifier_uri is already used by another application".into())
     } else {
         err.into()
@@ -184,7 +183,7 @@ pub async fn create(
     let mut row = new_row(caller.tenant_id(), &client_id, client_type);
     let loopback = state.config.idp_allow_http_loopback;
     apply(&mut row, &body, &client_id, client_type, loopback)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // `ActiveModel::insert`: its `after_save` fills the CORS origin index.
     let app = row.insert(&txn).await.map_err(map_write_error)?;
     caller
@@ -218,7 +217,7 @@ pub async fn update(
             "client_id and client_type can't be changed".into(),
         ));
     }
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = find_app(&txn, caller.tenant_id(), id).await?;
     let mut row: applications::ActiveModel = app.clone().into();
     let loopback = state.config.idp_allow_http_loopback;
@@ -274,7 +273,7 @@ pub async fn remove(
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Applications, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = find_app(&txn, caller.tenant_id(), id).await?;
     if app.builtin {
         return Err(AppError::Forbidden(

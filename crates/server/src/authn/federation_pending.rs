@@ -7,9 +7,7 @@ use entity::{
     enums::{IdpPolicy, LoginStage, NotifyEvent},
     identity_providers, login_transactions, user_identities, users,
 };
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -69,7 +67,7 @@ pub async fn refuse_changed(
     user_id: Uuid,
     idp_id: Uuid,
 ) -> AuthnResult<()> {
-    let txn = ctx.state.db.begin().await?;
+    let txn = crate::db::begin(&ctx.state.db).await?;
     let row = &tx.row;
     let enabled = idps::find_enabled(&txn, ctx.tenant.id, idp_id)
         .await?
@@ -156,7 +154,7 @@ pub async fn link_or_skip(
     pending: &serde_json::Value,
     user: &users::Model,
 ) -> AuthnResult<()> {
-    let savepoint = txn.begin().await?;
+    let savepoint = crate::db::begin(txn).await?;
     let reason = match link_pending(&savepoint, ctx, pending, user).await {
         Ok(()) => return Ok(savepoint.commit().await?),
         Err(AuthnError::LinkUnavailable) => "link_unavailable",

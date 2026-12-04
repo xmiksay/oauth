@@ -8,9 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::{directory_role_assignments as dra, enums::DirectoryRole};
-use sea_orm::{
-    ActiveEnum, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ActiveEnum, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -93,7 +91,7 @@ pub async fn assign(
     caller.require(Area::DirectoryRoles, Access::Write)?;
     let role = parse_role(&body.role)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     referenced(lock_user(&txn, tenant_id, body.user_id).await, "user")?;
     let row = dra::ActiveModel {
         id: Set(Uuid::now_v7()),
@@ -125,7 +123,7 @@ pub async fn unassign(
 ) -> AppResult<StatusCode> {
     caller.require(Area::DirectoryRoles, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let assignment = dra::Entity::find_by_id(id)
         .filter(dra::Column::TenantId.eq(tenant_id))
         .one(&txn)

@@ -15,7 +15,7 @@ use chrono::Duration;
 use entity::{applications, client_secrets, enums::ClientType, tenants};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, TransactionTrait,
+    QueryOrder,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -158,7 +158,7 @@ pub async fn create(
         secret_value::validate(value)?;
     }
     let description = opt_description(body.description.as_deref())?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // `caller.tenant` is the row as of authentication; the check above only
     // fails fast.
     if days.is_none() && !non_expiring_allowed(&txn, caller.tenant_id()).await? {
@@ -245,7 +245,7 @@ pub async fn remove(
     Path((app_id, secret_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Applications, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let app = find_app(&txn, caller.tenant_id(), app_id).await?;
     ensure_may_manage_credentials(&txn, &caller, &app).await?;
     if !delete(&txn, &app, secret_id).await? {

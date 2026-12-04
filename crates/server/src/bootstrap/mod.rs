@@ -9,7 +9,7 @@ pub mod takeover;
 
 use anyhow::Context;
 use entity::{enums::DirectoryRole, tenants, users};
-use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -134,7 +134,9 @@ pub async fn run(
     }
     db::migrate(db).await?;
 
-    let txn = db.begin().await.context("starting bootstrap transaction")?;
+    let txn = crate::db::begin(db)
+        .await
+        .context("starting bootstrap transaction")?;
     db::locks::take(&txn, db::locks::BOOTSTRAP)
         .await
         .context("acquiring bootstrap lock")?;

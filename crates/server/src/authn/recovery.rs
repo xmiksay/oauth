@@ -4,7 +4,7 @@
 
 use anyhow::Context;
 use entity::user_recovery_codes;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::secret;
@@ -49,10 +49,7 @@ pub async fn redeem(
         return Ok(false);
     };
     let result = user_recovery_codes::Entity::update_many()
-        .col_expr(
-            user_recovery_codes::Column::UsedAt,
-            Expr::current_timestamp(),
-        )
+        .col_expr(user_recovery_codes::Column::UsedAt, crate::db::now(conn))
         .filter(user_recovery_codes::Column::Id.eq(id))
         .filter(user_recovery_codes::Column::UsedAt.is_null())
         .exec(conn)

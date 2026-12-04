@@ -3,7 +3,7 @@
 
 use axum::{extract::State, http::StatusCode};
 use entity::{user_identities, users};
-use sea_orm::{ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, EntityTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -108,7 +108,7 @@ pub async fn remove(
     Path((id, identity_id)): Path<(Uuid, Uuid)>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let user = lock_user(&txn, caller.tenant_id(), id).await?;
     ensure_can_modify_user(&txn, &caller, id).await?;
     unlink(&txn, &caller, &user, identity_id, "admin").await?;

@@ -60,7 +60,7 @@ pub async fn unlink(
         return Err(AppError::NotFound);
     }
     body.verify(&state, &caller, &user).await?;
-    let txn = sea_orm::TransactionTrait::begin(&state.db).await?;
+    let txn = crate::db::begin(&state.db).await?;
     if !links::unlink(&txn, user.tenant_id, user.id).await? {
         return Err(AppError::NotFound);
     }

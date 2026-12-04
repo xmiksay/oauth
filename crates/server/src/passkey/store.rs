@@ -187,7 +187,7 @@ pub async fn record_use(
     let result = webauthn_credentials::Entity::update_many()
         .col_expr(Column::SignCount, Expr::value(new))
         .col_expr(Column::BackupState, Expr::value(asserted.backup_state))
-        .col_expr(Column::LastUsedAt, Expr::current_timestamp())
+        .col_expr(Column::LastUsedAt, crate::db::now(conn))
         .filter(Column::Id.eq(credential.id))
         .filter(counter_ok)
         .exec(conn)

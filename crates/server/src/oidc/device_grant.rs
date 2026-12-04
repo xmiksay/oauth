@@ -8,7 +8,7 @@ use std::{collections::HashMap, net::IpAddr};
 use axum::http::{HeaderMap, header};
 use chrono::Duration;
 use entity::{applications, device_authorizations, enums::DeviceStatus};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -127,7 +127,7 @@ async fn lock_request(
             .flatten()
             .collect();
         let session_id = peeked.and_then(|r| r.approved_session_id);
-        let txn = state.db.begin().await?;
+        let txn = crate::db::begin(&state.db).await?;
         if let Some(user_id) = user_id {
             backchannel::lock_user(&txn, tenant_id, user_id).await?;
         }

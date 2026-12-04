@@ -4,9 +4,7 @@
 use anyhow::Context;
 use chrono::{DateTime, FixedOffset};
 use entity::opaque_access_tokens;
-use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -82,7 +80,7 @@ pub async fn revoke_where(
     opaque_access_tokens::Entity::update_many()
         .col_expr(
             opaque_access_tokens::Column::RevokedAt,
-            Expr::current_timestamp(),
+            crate::db::now(conn),
         )
         .filter(filter)
         .filter(opaque_access_tokens::Column::RevokedAt.is_null())

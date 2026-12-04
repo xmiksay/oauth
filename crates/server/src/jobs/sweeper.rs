@@ -7,7 +7,7 @@
 
 use anyhow::Context;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, TransactionTrait,
+    ConnectionTrait, DatabaseConnection,
     sea_query::{Expr, ExprTrait, Query},
 };
 
@@ -34,7 +34,9 @@ const TABLES: [&str; 14] = [
 
 /// Rows deleted per table; `None` if another replica holds the lock.
 pub async fn run_once(db: &DatabaseConnection) -> anyhow::Result<Option<Vec<(&'static str, u64)>>> {
-    let txn = db.begin().await.context("starting sweep transaction")?;
+    let txn = crate::db::begin(db)
+        .await
+        .context("starting sweep transaction")?;
     if !try_lock(db, &txn, SWEEPER_LOCK).await? {
         return Ok(None);
     }
@@ -42,7 +44,7 @@ pub async fn run_once(db: &DatabaseConnection) -> anyhow::Result<Option<Vec<(&'s
     for table in TABLES {
         let delete = Query::delete()
             .from_table(table)
-            .and_where(Expr::col("expires_at").lt(Expr::current_timestamp()))
+            .and_where(Expr::col("expires_at").lt(crate::db::now(&txn)))
             .to_owned();
         let result = txn
             .execute(&delete)

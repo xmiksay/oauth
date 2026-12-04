@@ -82,7 +82,7 @@ pub async fn create_user(
     // `ActiveModel::insert` (not `Entity::insert`): it runs `before_save`,
     // which fills `email_key`.
     row.insert(conn).await.map_err(|err| {
-        if violates_unique(&err, "users_tenant_email") {
+        if violates_unique(&err, &crate::db::errors::USERS_TENANT_EMAIL) {
             DirectoryError::EmailTaken(email)
         } else if violates_foreign_key(&err) {
             DirectoryError::NotFound
@@ -153,7 +153,7 @@ pub async fn set_password_keeping(
             users::Column::MustChangePassword,
             Expr::value(must_change_password),
         )
-        .col_expr(users::Column::UpdatedAt, Expr::current_timestamp())
+        .col_expr(users::Column::UpdatedAt, crate::db::now(conn))
         .filter(users::Column::TenantId.eq(tenant_id))
         .filter(users::Column::Id.eq(user_id))
         .exec(conn)
@@ -198,7 +198,7 @@ pub async fn revoke_credentials(
         .await
         .context("revoking the user's sessions")?;
     refresh_tokens::Entity::update_many()
-        .col_expr(refresh_tokens::Column::RevokedAt, Expr::current_timestamp())
+        .col_expr(refresh_tokens::Column::RevokedAt, crate::db::now(conn))
         .filter(refresh_tokens::Column::TenantId.eq(tenant_id))
         .filter(refresh_tokens::Column::UserId.eq(user_id))
         .filter(refresh_tokens::Column::RevokedAt.is_null())

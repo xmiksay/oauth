@@ -8,9 +8,7 @@ use std::collections::BTreeMap;
 
 use axum::{extract::State, http::StatusCode};
 use entity::{group_members, group_nestings, groups, users};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -103,7 +101,7 @@ pub async fn add_member_group(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // First, before any row lock (`directory::nesting`).
     nesting::lock(&txn, tenant_id).await?;
     find_group(&txn, tenant_id, id).await?;
@@ -132,7 +130,7 @@ pub async fn remove_member_group(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let removed = group_nestings::Entity::delete_many()
         .filter(group_nestings::Column::TenantId.eq(tenant_id))
         .filter(group_nestings::Column::GroupId.eq(id))

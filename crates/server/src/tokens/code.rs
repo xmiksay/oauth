@@ -3,9 +3,7 @@
 use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
 use entity::{authorization_codes, sessions};
-use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::{
@@ -76,7 +74,7 @@ pub async fn consume(conn: &impl ConnectionTrait, id: Uuid) -> anyhow::Result<bo
     let result = authorization_codes::Entity::update_many()
         .col_expr(
             authorization_codes::Column::ConsumedAt,
-            Expr::current_timestamp(),
+            crate::db::now(conn),
         )
         .filter(authorization_codes::Column::Id.eq(id))
         .filter(authorization_codes::Column::ConsumedAt.is_null())

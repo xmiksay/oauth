@@ -11,7 +11,7 @@ use entity::{
     enums::{LoginStage, Outcome as AuditOutcome},
     sessions,
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -108,7 +108,7 @@ pub async fn enter(
             };
             if let Some((reason, query)) = refusal {
                 // Decision and audit event commit together.
-                let txn = conn.begin().await?;
+                let txn = crate::db::begin(conn).await?;
                 deny(&txn, &ctx, row.id, client.id, user.id, reason).await?;
                 txn.commit().await?;
                 return Ok(Outcome::Redirect {

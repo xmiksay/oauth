@@ -9,7 +9,7 @@ use entity::{group_members, groups, users};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait, TryInsertResult,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TryInsertResult,
     sea_query::{Expr, ExprTrait},
 };
 use serde::Deserialize;
@@ -123,7 +123,7 @@ pub async fn create(
         description: Set(opt_description(body.description.as_deref())?),
         ..Default::default()
     };
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     // `ActiveModel::insert` runs `before_save` (fills `display_name_key`).
     let group = row
         .insert(&txn)
@@ -154,7 +154,7 @@ pub async fn update(
         .map(|n| display_name(n, "group"))
         .transpose()?;
     let description = opt_description(body.description.as_deref())?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let group = find_group(&txn, caller.tenant_id(), id).await?;
     let mut fields = Vec::new();
     let mut row: groups::ActiveModel = group.clone().into();
@@ -192,7 +192,7 @@ pub async fn remove(
     Path(id): Path<Uuid>,
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let group = find_group(&txn, caller.tenant_id(), id).await?;
     // Memberships, nestings (both ways) and app role assignments of the
     // group cascade.
@@ -266,7 +266,7 @@ pub async fn add_member(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     find_group(&txn, tenant_id, id).await?;
     referenced(find_user(&txn, tenant_id, body.user_id).await, "user")?;
     // A membership only a group mapping keeps becomes manual too, so it
@@ -340,7 +340,7 @@ pub async fn remove_member(
 ) -> AppResult<StatusCode> {
     caller.require(Area::Directory, Access::Write)?;
     let tenant_id = caller.tenant_id();
-    let txn = state.db.begin().await?;
+    let txn = crate::db::begin(&state.db).await?;
     let removed = group_members::Entity::delete_many()
         .filter(group_members::Column::TenantId.eq(tenant_id))
         .filter(group_members::Column::GroupId.eq(id))

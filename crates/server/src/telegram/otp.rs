@@ -70,7 +70,7 @@ pub async fn store(
         OnConflict::columns([Column::TenantId, Column::TxId])
             .update_columns([Column::UserId, Column::CodeHash, Column::ExpiresAt])
             .value(Column::Attempts, 0)
-            .value(Column::SentAt, Expr::current_timestamp())
+            .value(Column::SentAt, crate::db::now(conn))
             .to_owned(),
     )
     .exec_without_returning(conn)
@@ -93,7 +93,7 @@ pub async fn verify(
     let live = || {
         Condition::all()
             .add(Column::Attempts.lt(MAX_ATTEMPTS))
-            .add(Expr::col(Column::ExpiresAt).gt(Expr::current_timestamp()))
+            .add(Expr::col(Column::ExpiresAt).gt(crate::db::now(conn)))
     };
     let Some(code) = telegram_otps::Entity::find()
         .filter(Column::TenantId.eq(tenant_id))
