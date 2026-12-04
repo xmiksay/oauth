@@ -111,51 +111,58 @@ compiler.
 
 - `crates/entity` — SeaORM entities, one module per table, closed value sets
   in `enums.rs`.
-- `crates/migration` — `Migrator`, append-only raw-SQL migrations.
+- `crates/migration` — `Migrator`: one portable baseline (`m20261205_000001_baseline`,
+  sea-query builders only, no raw SQL), append-only from 0.4.0 on.
 
 ## Data model
 
 Every table but `tenants` carries `tenant_id`; child rows reference parents
 through `(tenant_id, id)` composite FKs, so the database rejects links across
 tenants. PKs are app-generated UUIDv7, timestamps `timestamptz`, enumerations
-`text` + `CHECK` (Postgres enum values can't be added and used in the single
-migration transaction). Deleting a tenant cascades to everything it owns.
+a bounded string + `CHECK (col IN (…))` (no native enum types). The schema is
+dialect-neutral (rules in `crates/migration/src/lib.rs`): string lists (`[]`
+below) are JSON arrays (`entity::StringList`); CHECKs are comparisons, `IN`
+lists, NULL combinations and character lengths, while formats, list sizes
+and byte lengths are validated by the application; case-insensitive uniqueness is a stored key
+column (`entity::fold::key`) under a plain UNIQUE; "at most one row with X" is
+a nullable slot column under a UNIQUE (NULLs never collide) tied to its
+source by a CHECK. Deleting a tenant cascades to everything it owns.
 
 | Table | Notes |
 |---|---|
-| `tenants` | `slug` unique (`^[a-z0-9][a-z0-9-]{1,62}$`, reserved list in `directory::slug`), `is_system` (at most one), `disabled`, `audit_retention_days`, `mfa_policy` optional\|required, `logout_revokes_refresh_tokens` (default true), `allow_non_expiring_secrets` (default false) |
-| `retired_tenant_slugs` | PK `slug`, `tenant_id` (the system tenant), `retired_at`: slugs the system tenant was renamed away from, reserved against regular tenants for good (`directory::retired_slugs`; written only by `reconcile_system_slug`; a trigger enforces append-only and system-tenant-only; backfilled at creation from `tenant.rename` audit events) |
-| `users` | `user_type` member\|guest, `email` unique per tenant on `lower(email)` (casing kept), `password_hash` (argon2id PHC, nullable), `must_change_password`, `disabled`, `first_device_at` (first sign-in device recorded), `webauthn_handle` (random 32-byte WebAuthn user handle) |
+| `tenants` | `slug` unique (`^[a-z0-9][a-z0-9-]{1,62}$`, reserved list in `directory::slug`), `is_system` (at most one: `system_slot` TRUE only there, UNIQUE), `disabled`, `audit_retention_days`, `mfa_policy` optional\|required, `logout_revokes_refresh_tokens` (default true), `allow_non_expiring_secrets` (default false) |
+| `retired_tenant_slugs` | PK `slug`, `tenant_id` (the system tenant), `retired_at`: slugs the system tenant was renamed away from, reserved against regular tenants for good (`directory::retired_slugs`, its only writer: append-only, called only by `reconcile_system_slug`; system-tenant-only by a composite FK to the system tenant's `(id, system_slot)`, which also keeps it from being deleted) |
+| `users` | `user_type` member\|guest, `email` unique per tenant case-insensitively (casing kept; UNIQUE `(tenant_id, email_key)`, `email_key` = `fold::key(email)` set by the entity's `before_save`), `password_hash` (argon2id PHC, nullable), `must_change_password`, `disabled`, `first_device_at` (first sign-in device recorded), `webauthn_handle` (random 32-byte WebAuthn user handle) |
 | `webauthn_credentials` · `webauthn_challenges` | passkeys (credential id unique per tenant, COSE key, counter, backup flags) and single-use 5-min ceremony challenges — [passkeys.md](passkeys.md) |
 | `user_totp` · `user_recovery_codes` | sealed TOTP secret + `confirmed_at`; SHA-256 code hashes + `used_at` |
-| `groups` · `group_members` · `group_nestings` | static groups; members are users (`group_members`) and groups (`group_nestings`: `member_group_id` is a member of `group_id`, composite FKs cascading both ways, CHECK not self, `managed`); acyclic and at most 8 edges deep (`directory::nesting`), membership is transitive everywhere (claims, roles, assignment); `display_name` unique per tenant case-insensitively (index on `(tenant_id, lower(display_name))`); a membership is `manual` (an admin added it) and/or kept by an IdP's group mappings (`idp_id`) — [federation.md](federation.md#group-mappings) |
+| `groups` · `group_members` · `group_nestings` | static groups; members are users (`group_members`) and groups (`group_nestings`: `member_group_id` is a member of `group_id`, composite FKs cascading both ways, CHECK not self, `managed`); acyclic and at most 8 edges deep (`directory::nesting`), membership is transitive everywhere (claims, roles, assignment); `display_name` unique per tenant case-insensitively (UNIQUE `(tenant_id, display_name_key)`, filled by the entity's `before_save`); a membership is `manual` (an admin added it) and/or kept by an IdP's group mappings (`idp_id`) — [federation.md](federation.md#group-mappings) |
 | `directory_role_assignments` | (user, role) unique; role GlobalAdmin\|ApplicationAdmin\|UserAdmin |
 | `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `pkce_required` (`false` only for confidential clients, DB CHECK), `allow_localhost_redirect` (`true` only for public clients, DB CHECK), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
 | `client_secrets` | SHA-256 hash, display `hint`, optional `expires_at` (`NULL` only where the tenant's `allow_non_expiring_secrets` allowed it at creation), `expiry_notified_at` (expiry warning queued); generated or caller-supplied value; many per app for rotation; `managed` = registered or adopted by `oauth apply` (`client_secret_env`) |
 | `app_scopes` · `app_roles` | delegated scopes (`admin_consent_required`) and app roles (`allowed_member_types` ⊆ {user, application}); `value` unique per app |
 | `app_required_permissions` | client app → resource app, exactly one of `scope_id` / `app_role_id` (FK’d through the resource app) |
 | `app_role_assignments` | role of a resource app → exactly one principal column (`user_id` / `group_id` / `client_application_id`) so deleting the principal cascades |
-| `consent_grants` | (client, resource, user) unique; `user_id` NULL = tenant-wide admin consent; `scopes[]` |
-| `signing_keys` | `kid` (JWK thumbprint) unique, `alg`, `status` next\|active\|retired (≤ 1 active and ≤ 1 next per tenant+alg), sealed private key (PKCS#8 DER, both algs), `public_jwk`, `activated_at` / `retired_at` / `expires_at` |
+| `consent_grants` | (client, resource, user) unique; `user_id` NULL = tenant-wide admin consent (`admin_grant` TRUE only there: one per client + resource); `scopes[]` |
+| `signing_keys` | `kid` (JWK thumbprint) unique, `alg`, `status` next\|active\|retired (≤ 1 active and ≤ 1 next per tenant+alg: UNIQUE `(tenant_id, alg, slot)`, `slot` = status unless retired), sealed private key (PKCS#8 DER, both algs), `public_jwk`, `activated_at` / `retired_at` / `expires_at` |
 | `sessions` | `token_hash` (cookie), `amr[]`, `auth_time`, ip, user agent, `expires_at` (`SESSION_TTL_HOURS`); `id` is the `sid` claim. `session_clients` `(session_id, application_id)`: clients that obtained tokens in it (Back-Channel Logout recipients; cascades with the session and the app) |
 | `login_transactions` | random UUIDv4 `id` (the `tx` handle), `binding_hash` (SHA-256 of the browser's tx-binding cookie), client app, `params` jsonb (validated `AuthRequest`), `stage` password\|link\|mfa\|mfa_enroll\|change_password\|consent, user / amr / auth_time once known (a step-up starts with the session's), `session_id` when an existing session only needs consent or is stepped up (`step_up`: completion requires it still live and upgrades it in place: same id, new amr / auth_time, rotated cookie) (a device sign-in names its `device_authorizations` row in `params.device`), `pending_identity` jsonb (stage `link`), `federated` jsonb (IdP + generation of an upstream sign-in); 15 min |
 | `identity_providers` · `user_identities` · `federation_states` · `idp_group_mappings` | upstream providers, `kind` oidc\|google\|entra\|github (name unique per tenant, sealed secret, policy, MFA trust, email domains, `hosted_domain`, `allowed_tenants[]`, `trust_upstream_email`), linked (IdP, subject) per user (one per IdP), single-use 10-min round-trip state, upstream claim value → local group — [federation.md](federation.md#data) |
-| `device_authorizations` | `device_code_hash` (unique), `user_code_hash` (unique per tenant), client, scopes (OIDC + bare resource values), resource app, `status` pending\|approved\|denied, `user_id` (who decided) + `amr` / `auth_time` of the approving sign-in, `approved_session_id` (FK `SET NULL`: redemption refuses once it ended), `interval_secs` (5, +5 per `slow_down`, ≤ 60), `last_polled_at`, `decided_at`, `consumed_at` (single redemption); 15 min |
+| `device_authorizations` | `device_code_hash` (unique), `user_code_hash` (unique per tenant), client, scopes (OIDC + bare resource values), resource app, `status` pending\|approved\|denied, `user_id` (who decided) + `amr` / `auth_time` of the approving sign-in, `approved_session_id` (plain column: redemption locks that session and refuses once it ended), `interval_secs` (5, +5 per `slow_down`, ≤ 60), `last_polled_at`, `decided_at`, `consumed_at` (single redemption); 15 min |
 | `authorization_codes` | `code_hash`, client, user, session, redirect URI, scopes (OIDC + bare resource values), resource app, nonce, S256 challenge, amr, auth_time; 60 s, `consumed_at` (single use) |
 | `refresh_tokens` | `token_hash`, `family_id`, client, user, session, originating code, scopes, resource, amr, auth_time, `expires_at` (fixed per family), `rotated_at`, `revoked_at` |
 | `opaque_access_tokens` | `token_hash`, client, resource, user, originating code / family, `claims` jsonb, `expires_at`, `revoked_at` |
 | `rate_limit_buckets` | (tenant, SHA-256 of key, window start) → count, `expires_at` |
-| `outbox` | `channel` email\|telegram\|backchannel, `recipient`, `kind` (shape-checked), `subject`, `body_enc` (sealed: bodies carry link tokens; NULL once sent or dead), `attempts`, `next_attempt_at`, `last_error` (error kind only), `sent_at`, `dead_at`, `expires_at` (= the link's lifetime, notices 24 h). Only the tenant FK |
+| `outbox` | `channel` email\|telegram\|backchannel, `recipient`, `kind` (a fixed lowercase identifier), `subject`, `body_enc` (sealed: bodies carry link tokens; NULL once sent or dead), `attempts`, `next_attempt_at`, `last_error` (error kind only), `sent_at`, `dead_at`, `expires_at` (= the link's lifetime, notices 24 h). Only the tenant FK |
 | `email_tokens` | `token_hash` (unique), user, `email` (the address at issue time; redeeming requires it unchanged), `purpose` verify\|reset\|invite\|change (24 h / 30 min / 7 d / 24 h), `new_email` (change only, CHECK), `consumed_at` (single use) |
 | `known_devices` | (tenant, user, SHA-256 of user id ‖ device cookie) unique, user agent, `first_seen` / `last_seen`, `expires_at` 1 y (refreshed per sign-in) |
 | `telegram_links` · `telegram_link_codes` · `telegram_otps` | linked chat per user, single-use 10-min link codes, per-transaction 5-min sign-in codes — [telegram.md](telegram.md#data) |
 | `notification_prefs` | PK (tenant, user, event ∈ password_changed, mfa_changed, email_changed, new_sign_in, token_reuse, identity_linked); `email`, `telegram` booleans; no row = both on |
-| `audit_events` | `at`, `actor_type` user\|application\|system + `actor_id`, `event_type` (closed Rust enum `audit::EventType`, DB only checks the dotted shape so retired types stay valid history), `target_type` + `target_id`, `outcome` success\|failure, `ip`, `details` jsonb (never secrets). No FKs besides the tenant: events outlive what they mention. Indexed `(tenant_id, id DESC)` for newest-first listing, `(tenant_id, at)` for retention |
+| `audit_events` | `at`, `actor_type` user\|application\|system + `actor_id`, `event_type` (closed Rust enum `audit::EventType`; the DB doesn't check it, so retired types stay valid history), `target_type` + `target_id`, `outcome` success\|failure, `ip`, `details` jsonb (never secrets). No FKs besides the tenant: events outlive what they mention. Indexed `(tenant_id, id DESC)` for newest-first listing, `(tenant_id, at)` for retention |
 
-`user_totp.last_used_step` (added by the OIDC migration) prevents TOTP replay.
-`applications_api_uri_is_own_client_id` (CHECK) lets an app use an
-`identifier_uri` of the form `api://X` only when X is its own `client_id`, so
-`api://X` always names one app (identifier URI first, then client id).
+`user_totp.last_used_step` prevents TOTP replay.
+`api::validate::identifier_uri` lets an app use an `identifier_uri` of the
+form `api://X` only when X is its own (immutable) `client_id`, so `api://X`
+always names one app (identifier URI first, then client id).
 `session_id` / `authorization_code_id` / `family_id` are plain columns, not
 FKs: sessions and codes are swept while the tokens they produced live on.
 

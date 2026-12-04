@@ -20,7 +20,7 @@ same-origin. Repo: `github.com:xmiksay/oauth`.
 |---|---|
 | `crates/server/` | bin `oauth` (`serve`, `bootstrap`, `apply`, `telegram`) + lib `oauth_server` (all modules; integration tests use it) |
 | `crates/entity/` | SeaORM entities (one file per table) + `enums.rs` |
-| `crates/migration/` | `sea-orm-migration` Migrator (append-only, raw SQL) |
+| `crates/migration/` | `sea-orm-migration` Migrator: one portable baseline (sea-query builders only, no raw SQL), append-only; 0.3.0 databases are converted once by `docs/upgrade/0.4.0-postgres.sql` |
 | `web/` | Vite + Vue 3 + TS + Tailwind + Pinia SPA (`/` portal, `/login`, `/logout`, `/device`, `/myaccount`, `/admin` on each tenant host); conventions below |
 | `docs/examples/k8s.yml` | Non-authoritative Kubernetes example (ConfigMap, Deployment, Service, PDB, Ingress for apex + `*.` wildcard); used by no real deployment; the real ones are chart `oauth` in the deploy repo `Sourcelab/deploy` (Argo CD). Requirements every deployment must meet: [docs/deploy.md](../docs/deploy.md#deployment-requirements) |
 | `.github/workflows/ci.yml` | `gate` (`make lint` + `make test` + `make web-build`) and `docker` (build only) on PR, push to `main` and `v*` tags; `publish` pushes to GHCR (`:main` + `:sha-<short>` + `:main-<YYYYMMDDHHmmss>` (commit time, UTC) from `main`, `:X.Y.Z` from `vX.Y.Z`, which must equal the workspace version, be on `main` and not be in GHCR yet; releases build without cache). CI never deploys: Argo CD (`Sourcelab/deploy`, chart `oauth`) rolls test.oauth.cz to the newest `main-*` and oauth.cz to the newest `X.Y.Z`. Actions pinned by SHA. Environments, release procedure: [docs/deploy.md](../docs/deploy.md) |
@@ -80,7 +80,14 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   binary (`tests/it/main.rs`) allows them at crate level).
 - Migrations are append-only and run on startup, all pending ones in ONE
   transaction holding `pg_advisory_xact_lock` — so they must be
-  transaction-safe (no `CREATE INDEX CONCURRENTLY`).
+  transaction-safe (no `CREATE INDEX CONCURRENTLY`). They are dialect-neutral
+  (rules in `crates/migration/src/lib.rs`): `SchemaManager` / sea-query
+  builders only — no `execute_unprepared`, `Expr::cust` or `Statement` — and
+  only types, CHECKs and keys Postgres, MySQL 8 and SQLite all support. The
+  baseline `m20261205_000001_baseline` holds the schema up to 0.4.0; a change
+  is a new migration. `db::migrate` / `ensure_migrated` refuse a 0.3.0
+  database (its `seaql_migrations` lists `migration::LEGACY_MIGRATIONS`)
+  until it was converted ([docs/deploy.md](../docs/deploy.md#upgrading-to-040)).
 - Metric labels must stay bounded (route templates, fixed enums) — never raw
   paths, tenant slugs, methods or user input.
 - Build identity (`build_info`): `crates/server/build.rs` bakes the commit from
@@ -96,10 +103,25 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   Secrets/tokens/codes are stored as SHA-256 hashes and compared in constant
   time; reversible secrets (signing keys, TOTP) are AES-256-GCM sealed with
   `OAUTH_MASTER_KEY` and an AAD binding them to their row (`keys::wrap`).
-- Schema: enums are `text` + `CHECK` (not Postgres enum types — those can't be
-  extended and used in one migration transaction); PKs are app-generated
-  UUIDv7 (`Uuid::now_v7()`); timestamps `timestamptz`. Rationale in
-  `crates/migration/src/lib.rs`.
+- Schema: enums are a bounded string + `CHECK (col IN (…))` (not native enum
+  types); PKs are app-generated UUIDv7 (`Uuid::now_v7()`); timestamps
+  `timestamptz`; keyed / indexed strings are `string_len(n)`. String lists
+  are JSON arrays: entity type `entity::StringList` (derefs to
+  `Vec<String>`; `Set(vec.into())`), searched in Rust after a narrower query,
+  never with SQL array / JSON operators. Keep every rule the schema can
+  enforce portably in it (comparisons, `IN` lists, NULL combinations,
+  `CHAR_LENGTH`); formats (regexes), JSON list sizes / contents, byte
+  lengths and the `api://` rule are the application's validators
+  (`api::validate`, `directory`, …), so a new write path must call them —
+  `tests/it/app_invariants.rs` checks each on every path. Case-insensitive uniqueness is a stored key
+  column (`users.email_key`, `groups.display_name_key` = `entity::fold::key`,
+  filled by the entity's `before_save`: write users / groups only through
+  `ActiveModel::insert` / `update`, never `Entity::insert` / `update_many`
+  on those columns) and lookups compare the key. "At most one" rows use a
+  nullable slot column under a UNIQUE + CHECK (`tenants.system_slot`,
+  `signing_keys.slot` = `KeyStatus::slot`, `consent_grants.admin_grant` =
+  `consent::admin_grant`): set it wherever the source column is written.
+  Rationale in `crates/migration/src/lib.rs`.
 - Service code (`directory`, `keys`) is plain async functions over
   `ConnectionTrait` / `TransactionTrait`; `directory` returns the typed
   `DirectoryError` (→ `AppError`: 400 / 409 / 404 / 500).
@@ -127,7 +149,7 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   `me.tenant_is_system`). Routes have no tenant
   segment; take the `Tenant` extractor. Built-in SPA redirect URIs derive from
   `PUBLIC_URL`; `builtin_apps::reconcile_all` rewrites them at startup.
-- Tenant slugs are DNS labels: `^[a-z0-9][a-z0-9-]{1,62}$` (DB CHECK), plus
+- Tenant slugs are DNS labels: `^[a-z0-9][a-z0-9-]{1,62}$` (`slug::validate_format`), plus
   (`slug::validate`) no trailing `-` and no `--` as characters 3–4 (`xn--`),
   minus `directory::slug::RESERVED_SLUGS` (service host names like `www`,
   `mail`, `api`, and `system`) and the configured system slug
@@ -271,9 +293,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   grants keep both in one list (`oidc::scope::split_stored`);
   `api::validate::scope_value` rejects them.
 - `identifier_uri` `api://X` is only valid when X is the app's own
-  `client_id` (DB CHECK `applications_api_uri_is_own_client_id`, scheme
-  matched case-insensitively); `api::validate::identifier_uri` checks it up
-  front (400) and rejects a non-lowercase `api://` scheme.
+  `client_id` (immutable after creation); `api::validate::identifier_uri`
+  checks it on every write (400) and rejects a non-lowercase `api://` scheme.
 - Management API (`api`, contract [docs/api/management.md](../docs/api/management.md)):
   handlers take the `api::Caller` extractor (bearer token of the host's
   tenant for its `management-api`; `api::auth::SystemAdmin` for

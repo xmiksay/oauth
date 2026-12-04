@@ -338,7 +338,7 @@ provider doesn't count as one.
 | `identity_providers` | `name` unique per tenant, `kind` oidc\|google\|entra\|github (fixed at creation), `hosted_domain` (google only), `allowed_tenants[]` (entra only), `trust_upstream_email`, `enabled`, `visible`, `issuer`, `discovery_url`, `client_id`, `client_secret_sealed`, `client_auth` post\|basic, `scopes[]`, `policy` jit\|link_only\|deny, `trust_upstream_mfa`, `mfa_acr`, `email_domains[]`, `generation` (bumped by a repoint or an `allowed_tenants` / `hosted_domain` change) |
 | `user_identities` | (tenant, IdP, `subject`) unique, (tenant, user, IdP) unique, `email` (as last seen upstream, informational), `linked_at`, `last_used_at`; cascades with the user or the IdP |
 | `idp_group_mappings` | `(tenant, IdP, claim, value, group)` unique, composite FKs to the IdP and the group (cascade); `claim` `^[A-Za-z0-9_.:/-]{1,64}$`, `value` 1–256 bytes |
-| `group_members.manual` / `.idp_id` | source of a membership: added by an administrator and/or kept by that IdP's mappings (`CHECK (manual OR idp_id IS NOT NULL)`, composite FK to the IdP `ON DELETE SET NULL (idp_id)`) |
+| `group_members.manual` / `.idp_id` | source of a membership: added by an administrator and/or kept by that IdP's mappings (`CHECK (manual OR idp_id IS NOT NULL)`, composite FK to the IdP without an action: deleting or repointing a provider first drops the rows it owns and unmarks manual ones, `group_map::drop_owned`) |
 | `federation_states` | `state_hash` (unique), `binding_hash`, `nonce`, `pkce_verifier_sealed`, `purpose` login (with `tx_id`) \| link (with `user_id` and the starting `session_id`), `idp_generation`, `expires_at` = 10 min; swept |
 
 `login_transactions.federated` holds `{idp_id, generation}` of an upstream

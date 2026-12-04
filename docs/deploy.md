@@ -108,14 +108,11 @@ parties and upstream IdPs still know (creating one is a 400 `reserved`,
 startup refuses an enabled tenant holding one — e.g. created before this
 check existed — and such a tenant is never served; disable it to start).
 The system tenant itself may move back to a slug it gave up. The table is
-append-only and holds only the system tenant's slugs (a trigger refuses
-anything else). Renames that ran before it existed are backfilled when the
-migration creates it, from the system tenant's `tenant.rename` audit events
-(`details.from`); a rename whose audit row already fell to the system
-tenant's `audit_retention_days` can't be recovered — such a slug is **not**
-reserved, so check that no regular tenant should be on it. Conversely, an
-enabled regular tenant that took a backfilled slug makes startup refuse to
-run after the upgrade until it is disabled or renamed.
+append-only (its one writer, `directory::retired_slugs`, only inserts;
+don't edit it by hand) and holds only the system tenant's slugs (a
+composite FK to the system tenant's `(id, system_slot)`).
+An enabled regular tenant on a retired slug makes startup refuse to run
+until it is disabled or renamed.
 
 <a id="apex-tenant"></a>**Apex tenant.** By default the apex (`PUBLIC_URL`
 itself) only redirects `GET /` to the system tenant's admin center. Set
@@ -314,7 +311,48 @@ no deployment environment: CI only reads code and writes packages.
 
 ## Upgrade notes
 
-### Case-insensitively unique group names (migration `m20261121_000011_group_names`)
+### Upgrading to 0.4.0
+
+0.4.0 replaces the 27 Postgres-only migrations of 0.3.0 with one
+dialect-neutral baseline (`m20261205_000001_baseline`; why and how:
+`crates/migration/src/lib.rs`). Its schema differs from 0.3.0's — string
+lists are JSON arrays, case-insensitive uniqueness uses stored key columns,
+several Postgres-only CHECKs, indexes, a trigger and FK actions are gone — so
+an existing database is converted **once, by hand**, with
+[`docs/upgrade/0.4.0-postgres.sql`](upgrade/0.4.0-postgres.sql). A 0.4.0
+replica refuses to start on an unconverted database (its error points here),
+and `oauth apply` refuses to run on one; nothing is changed by either.
+
+1. **Be on 0.3.0.** Older databases: upgrade to 0.3.0 first (with its own
+   notes, below) and let it migrate. The script refuses anything but exactly
+   0.3.0's migrations.
+2. **Back up** the database (`pg_dump -Fc`), and keep the 0.3.0 image
+   reference for a rollback (restore the dump, redeploy 0.3.0).
+3. **Stop every replica** (scale the Deployment to 0, or pause Argo CD's
+   rollout and scale down) — 0.3.0 can't write the converted schema, and
+   0.4.0 can't start before the conversion. The script also takes the
+   migration lock, so a replica started by mistake waits.
+4. **Run the script** as the database owner:
+
+   ```sh
+   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/upgrade/0.4.0-postgres.sql
+   ```
+
+   It runs in one transaction: on any error nothing changes. It refuses a
+   database already converted (running it twice is harmless) and one whose
+   user emails or group names its `lower()` can't case-fold exactly like
+   the server (Unicode simple case mapping, `entity::fold`): fine on a libc
+   `*.UTF-8` locale other than Turkish / Azeri and on builtin `C.UTF-8`; on
+   ICU or `PG_UNICODE_FAST` names containing `İ` or `Σ` must be renamed
+   first; on any other locale (e.g. `C`) non-ASCII names must.
+5. **Deploy 0.4.0** (scale back up). Startup finds the baseline recorded and
+   migrates nothing.
+
+The conversion is verified in CI (`tests/it/schema_upgrade.rs`): a 0.3.0
+database with data, converted, has exactly the schema a fresh 0.4.0
+database gets, and keeps its rows.
+
+### Case-insensitively unique group names (0.3.0, migration `m20261121_000011_group_names`)
 
 This release adds a unique index on group names per tenant, ignoring letter
 case, so names can go in the `groups` claim. Duplicates are never renamed

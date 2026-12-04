@@ -81,14 +81,14 @@ Like an authorization code (refused once its session ended), an approval
 that is not redeemed yet is only as good as the sign-in that made it — so a
 user tricked into approving an attacker's code can still cut it off:
 
-- `approved_session_id` is a composite FK to `sessions` with `ON DELETE SET
-  NULL (approved_session_id)`: signing out of the approving browser
+- `approved_session_id` names the approving browser session (a plain
+  column, like a token's `session_id`): signing out of that browser
   (`/oauth2/logout`), revoking that session in My Account or a new sign-in
-  replacing it clears it. Redemption locks the approving session `FOR KEY
-  SHARE` (lock order user → application (`backchannel::lock_apps`) → session
-  → request; session → request is the order a session's deletion and its FK
-  action take) and answers `access_denied` when the column is
-  empty or the session has expired; the row stays `approved` and unconsumed,
+  replacing it deletes the session. Redemption locks the approving session
+  `FOR KEY SHARE` by `(tenant_id, id)` (lock order user → application
+  (`backchannel::lock_apps`) → session → request) and answers
+  `access_denied` when the column is empty (a revocation, below), the
+  session is gone or it has expired; the row stays `approved` and unconsumed,
   every later poll gets the same answer. A single-session sign-out racing a
   redemption that already holds the session waits for it; the redemption
   came first, so the device keeps what it was issued (only
