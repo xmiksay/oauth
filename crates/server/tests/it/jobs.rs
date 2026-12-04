@@ -105,7 +105,8 @@ async fn key_rotation_publishes_activates_and_retires() {
         .await;
 
     // Another replica holding the lock makes this one skip.
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "the replica part: SQLite is single-instance and try_take always succeeds"
     );
     let holder = oauth_server::db::begin(&f.db).await.unwrap();

@@ -153,7 +153,8 @@ admin_consents:
 
 #[tokio::test]
 async fn apply_removing_a_scope_racing_a_multi_resource_refresh_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;
@@ -180,7 +181,8 @@ async fn apply_removing_a_scope_racing_a_multi_resource_refresh_does_not_deadloc
 
 #[tokio::test]
 async fn deleting_a_scope_through_the_api_racing_a_multi_resource_refresh_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;
@@ -243,7 +245,8 @@ admin_consents:
 /// locks every grant it may write up front, in id order.
 #[tokio::test]
 async fn apply_narrowing_an_admin_consent_after_a_scope_removal_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;
@@ -301,12 +304,15 @@ async fn apply_narrowing_an_admin_consent_after_a_scope_removal_does_not_deadloc
     // grants: the narrowed admin grant is a new row (delete + insert) outside
     // the refresh statement's snapshot, so the resource reads as not
     // consented. A later refresh is refused anyway: the family is revoked.
+    // MySQL has no statement snapshot to hide the commit from a locking
+    // read: its refresh already finds the family revoked.
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(
-        body["error_description"],
-        "the resource has not been consented to for this client; sign in interactively",
-        "{body}"
-    );
+    let refused = if crate::common::is_mysql() {
+        "refresh token revoked"
+    } else {
+        "the resource has not been consented to for this client; sign in interactively"
+    };
+    assert_eq!(body["error_description"], refused, "{body}");
     // Apply revoked the family carrying the removed `Orders.Write`.
     let (status, body) = f.refresh(&rt, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

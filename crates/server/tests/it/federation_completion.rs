@@ -11,11 +11,13 @@ use crate::common::{
     mgmt::audited_any,
 };
 use axum::http::StatusCode;
-use entity::{sessions, user_totp, users};
-use oauth_server::directory;
+use entity::{identity_providers, login_transactions, sessions, user_totp, users};
+use oauth_server::{
+    db::lock::{LockRows, RowLock},
+    directory,
+};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Statement,
-    sea_query::Expr,
+    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr,
 };
 use serde_json::json;
 
@@ -102,7 +104,8 @@ async fn a_provider_changed_while_waiting_at_mfa_ends_the_sign_in() {
 
 #[tokio::test]
 async fn completion_locks_the_provider_before_the_transaction() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "asserts row-lock granularity (another row stays writable); SQLite locks the whole database"
     );
     let fed = Fed::new().await;
@@ -111,13 +114,12 @@ async fn completion_locks_the_provider_before_the_transaction() {
     // Hold the provider the way a repoint does, then touch the login
     // transaction while the TOTP submission is waiting on the provider.
     let repoint = oauth_server::db::begin(&fed.f.db).await.unwrap();
-    repoint
-        .execute_raw(Statement::from_sql_and_values(
-            repoint.get_database_backend(),
-            "SELECT id FROM identity_providers WHERE id = $1::uuid FOR UPDATE",
-            [idp.clone().into()],
-        ))
+    let idp_id: uuid::Uuid = idp.parse().unwrap();
+    identity_providers::Entity::find_by_id(idp_id)
+        .lock_rows(repoint.get_database_backend(), RowLock::Update)
+        .one(&repoint)
         .await
+        .unwrap()
         .unwrap();
     let code = current_totp();
     let tx_id = tx.clone();
@@ -126,11 +128,13 @@ async fn completion_locks_the_provider_before_the_transaction() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let touched = tokio::time::timeout(
         Duration::from_secs(10),
-        repoint.execute_raw(Statement::from_sql_and_values(
-            repoint.get_database_backend(),
-            "UPDATE login_transactions SET expires_at = expires_at WHERE id = $1::uuid",
-            [tx.clone().into()],
-        )),
+        login_transactions::Entity::update_many()
+            .col_expr(
+                login_transactions::Column::ExpiresAt,
+                Expr::col(login_transactions::Column::ExpiresAt),
+            )
+            .filter(login_transactions::Column::Id.eq(tx.parse::<uuid::Uuid>().unwrap()))
+            .exec(&repoint),
     )
     .await
     .expect("the transaction row is not held by the waiting sign-in");

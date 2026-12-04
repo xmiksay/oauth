@@ -180,7 +180,8 @@ async fn deleting_a_user_and_an_app_they_use_does_not_deadlock() {
 
 #[tokio::test]
 async fn a_running_apply_does_not_stall_token_requests_for_its_apps() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "asserts a token request proceeds while apply holds a lock on another app (row granularity); SQLite locks the whole database"
     );
     let f = Fixture::new().await;
@@ -214,7 +215,11 @@ applications:
         // A redemption for `web-app` meanwhile goes through at once.
         let token = oauth_server::db::begin(&f.db).await.unwrap();
         token
-            .execute_unprepared("SET LOCAL lock_timeout = '5s'")
+            .execute_unprepared(if crate::common::is_mysql() {
+                "SET SESSION innodb_lock_wait_timeout = 5"
+            } else {
+                "SET LOCAL lock_timeout = '5s'"
+            })
             .await
             .unwrap();
         let live = backchannel::record_client(&token, f.tenant.id, f.user.id, session, f.web.id)
@@ -234,7 +239,8 @@ applications:
 
 #[tokio::test]
 async fn a_refresh_racing_the_deletion_of_its_client_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     let f = Fixture::new().await;
@@ -300,7 +306,8 @@ applications:
 
 #[tokio::test]
 async fn a_sign_in_racing_the_deletion_of_its_client_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     let f = Fixture::new().await;

@@ -148,14 +148,19 @@ async fn startup_rewrites_stale_builtin_redirect_uris_before_ready() {
 
 #[tokio::test]
 async fn migration_failure_stops_the_server_with_an_error() {
-    crate::common::require_postgres!("needs a Postgres login role without DDL rights");
+    crate::common::require_backend!(
+        Postgres | MySql,
+        "needs a login without DDL rights; SQLite has no logins"
+    );
     let pg = common::start_db().await;
-    let admin = db::connect(&pg.url).await.unwrap();
-    // PG15+ already withholds CREATE on `public` from PUBLIC; be explicit.
-    admin
-        .execute_unprepared("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
-        .await
-        .unwrap();
+    if !common::is_mysql() {
+        let admin = db::connect(&pg.url).await.unwrap();
+        // PG15+ already withholds CREATE on `public` from PUBLIC; be explicit.
+        admin
+            .execute_unprepared("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+            .await
+            .unwrap();
+    }
     let url = pg.login_role().await;
     let conn = db::connect(&url).await.unwrap();
 

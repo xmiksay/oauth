@@ -15,20 +15,24 @@ async fn failure_late_in_provisioning_rolls_everything_back() {
 
     // Make the very last provisioning step (admin consent) fail: a fault
     // injected with a trigger, in each backend's dialect.
-    let (inject, remove) = if common::is_sqlite() {
-        (
+    let (inject, remove) = match common::backend() {
+        common::Backend::Sqlite => (
             "CREATE TRIGGER test_fail BEFORE INSERT ON consent_grants \
                BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
             "DROP TRIGGER test_fail;",
-        )
-    } else {
-        (
+        ),
+        common::Backend::MySql => (
+            "CREATE TRIGGER test_fail BEFORE INSERT ON consent_grants FOR EACH ROW \
+               SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected failure'",
+            "DROP TRIGGER test_fail",
+        ),
+        common::Backend::Postgres => (
             "CREATE FUNCTION test_fail() RETURNS trigger LANGUAGE plpgsql AS \
                $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$; \
              CREATE TRIGGER test_fail BEFORE INSERT ON consent_grants \
                FOR EACH ROW EXECUTE FUNCTION test_fail();",
             "DROP TRIGGER test_fail ON consent_grants; DROP FUNCTION test_fail();",
-        )
+        ),
     };
     conn.execute_unprepared(inject).await.unwrap();
     let err = directory::create_tenant(&conn, &config, NEW)

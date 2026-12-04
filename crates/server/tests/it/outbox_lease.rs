@@ -35,7 +35,7 @@ async fn row(f: &Fixture) -> outbox::Model {
 async fn a_claim_leases_the_message_until_it_runs_out() {
     let f = Fixture::with_email().await;
     queue_invite(&f).await;
-    let now = chrono::Utc::now().fixed_offset();
+    let now = crate::common::stored_now();
     // A run that claims and then dies before sending.
     let claimed = claim(&f.db, now, entity::enums::Channel::Email)
         .await
@@ -70,7 +70,7 @@ async fn a_claim_leases_the_message_until_it_runs_out() {
 async fn failures_book_the_backoff_and_dead_messages_lose_their_body() {
     let f = Fixture::with_email().await;
     queue_invite(&f).await;
-    let now = chrono::Utc::now().fixed_offset();
+    let now = crate::common::stored_now();
     let report = f
         .deliver_with(&Capture::failing(MailError::Transient), now)
         .await;
@@ -82,7 +82,7 @@ async fn failures_book_the_backoff_and_dead_messages_lose_their_body() {
         }
     );
     let failed = row(&f).await;
-    // (Postgres keeps microseconds.)
+    // (At the stored precision.)
     let delay = failed.next_attempt_at - now;
     assert!(
         (delay - Duration::minutes(1)).num_milliseconds().abs() < 1,

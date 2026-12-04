@@ -333,7 +333,8 @@ async fn an_up_to_date_member_removed_after_apply_read_it_is_added_back() {
 
 #[tokio::test]
 async fn apply_stops_on_a_declared_idp_created_after_it_locked_the_tenants_idps() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;

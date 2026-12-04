@@ -22,8 +22,8 @@ pub mod tenant_users;
 pub mod testdb;
 pub mod upstream;
 
-pub(crate) use testdb::require_postgres;
-pub use testdb::{TestDb, is_sqlite, start_db, start_sqlite};
+pub(crate) use testdb::require_backend;
+pub use testdb::{Backend, TestDb, backend, is_mysql, is_sqlite, start_db, start_sqlite};
 
 use std::{collections::HashMap, path::Path};
 
@@ -43,6 +43,15 @@ pub async fn get(app: &Router, uri: &str) -> (StatusCode, String) {
     let status = resp.status();
     let bytes = to_bytes(resp.into_body(), usize::MAX).await.expect("body");
     (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The current time at the precision this run's backend stores: whole
+/// seconds on MySQL (`db::mysql`), microseconds elsewhere — a clock for
+/// tests that compare stored times exactly.
+pub fn stored_now() -> chrono::DateTime<chrono::FixedOffset> {
+    use chrono::SubsecRound;
+    let digits = if is_mysql() { 0 } else { 6 };
+    chrono::Utc::now().fixed_offset().trunc_subsecs(digits)
 }
 
 pub fn no_web_dist() -> &'static Path {

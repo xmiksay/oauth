@@ -99,7 +99,8 @@ fn assert_deleted(report: &Report, client_ids: &[&str]) {
 
 #[tokio::test]
 async fn a_device_code_redemption_racing_the_deletion_of_its_client_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     let f = Fixture::new().await;
@@ -183,7 +184,8 @@ applications:
 
 #[tokio::test]
 async fn an_admin_consent_racing_the_deletion_of_its_client_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;
@@ -200,7 +202,8 @@ async fn an_admin_consent_racing_the_deletion_of_its_client_does_not_deadlock() 
 
 #[tokio::test]
 async fn an_admin_consent_racing_the_deletion_of_its_resource_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     let f = Fixture::new().await;
@@ -219,7 +222,8 @@ applications:
 
 #[tokio::test]
 async fn apply_stops_on_a_declared_app_created_after_it_locked_the_apps() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;
@@ -358,7 +362,8 @@ async fn assert_nothing_written(f: &Fixture, late_scopes: &[&str]) {
 
 #[tokio::test]
 async fn apply_stops_on_a_grant_holding_a_removed_scope_created_after_it_locked_the_grants() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;
@@ -372,7 +377,8 @@ async fn apply_stops_on_a_grant_holding_a_removed_scope_created_after_it_locked_
 
 #[tokio::test]
 async fn apply_stops_on_a_declared_admin_consent_created_after_it_locked_the_grants() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;

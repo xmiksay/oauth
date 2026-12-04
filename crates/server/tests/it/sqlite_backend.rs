@@ -28,7 +28,7 @@ async fn migrated() -> (common::TestDb, DatabaseConnection) {
     (file, conn)
 }
 
-async fn add_tenant(conn: &impl sea_orm::TransactionTrait, slug: &str) -> tenants::Model {
+async fn add_tenant(conn: &impl db::Transactional, slug: &str) -> tenants::Model {
     let config = common::test_config("sqlite://unused.db", common::PUBLIC_URL);
     let new = NewTenant {
         slug,

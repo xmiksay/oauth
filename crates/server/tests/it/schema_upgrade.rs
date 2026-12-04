@@ -98,8 +98,9 @@ fn id(n: u16) -> Uuid {
 
 #[tokio::test]
 async fn the_conversion_script_yields_the_baseline_schema_and_keeps_the_data() {
-    crate::common::require_postgres!(
-        "the 0.3.0 -> 0.4.0 conversion is Postgres-only (fixture, script and catalogs)"
+    crate::common::require_backend!(
+        Postgres,
+        "the 0.3.0 -> 0.4.0 conversion is Postgres-only (fixture, script and catalogs): 0.3.0 ran on Postgres alone"
     );
     let old = common::start_db().await;
     run_file(&old.url, FIXTURE).await.unwrap();
@@ -286,8 +287,9 @@ async fn assert_data(conn: &DatabaseConnection) {
 
 #[tokio::test]
 async fn an_unconverted_0_3_0_database_is_refused_at_startup() {
-    crate::common::require_postgres!(
-        "loads the Postgres 0.3.0 fixture; a SQLite deployment always starts fresh"
+    crate::common::require_backend!(
+        Postgres,
+        "loads the Postgres 0.3.0 fixture; a MySQL or SQLite deployment always starts at 0.4.0"
     );
     let old = common::start_db().await;
     run_file(&old.url, FIXTURE).await.unwrap();
@@ -308,7 +310,10 @@ async fn an_unconverted_0_3_0_database_is_refused_at_startup() {
 
 #[tokio::test]
 async fn the_conversion_script_refuses_a_database_that_is_not_0_3_0() {
-    crate::common::require_postgres!("the conversion script is Postgres-only");
+    crate::common::require_backend!(
+        Postgres,
+        "the conversion script is Postgres-only (0.3.0 ran on Postgres alone)"
+    );
     let pg = common::start_db().await;
     run_file(&pg.url, FIXTURE).await.unwrap();
     let conn = db::connect(&pg.url).await.unwrap();

@@ -43,15 +43,22 @@ pub async fn wait_for_lock_waiters(db: &sea_orm::DatabaseConnection, n: i64) {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         return;
     }
+    let waiters = if super::is_mysql() {
+        // InnoDB row lock waits on this test's database.
+        "SELECT count(DISTINCT w.REQUESTING_THREAD_ID) AS n \
+         FROM performance_schema.data_lock_waits w \
+         JOIN performance_schema.data_locks l \
+           ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID \
+         WHERE l.OBJECT_SCHEMA = DATABASE()"
+    } else {
+        "SELECT count(*) AS n FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() \
+         AND wait_event_type = 'Lock'"
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let row = db
-            .query_one_raw(Statement::from_string(
-                db.get_database_backend(),
-                "SELECT count(*) AS n FROM pg_stat_activity \
-                 WHERE datname = current_database() AND pid <> pg_backend_pid() \
-                 AND wait_event_type = 'Lock'",
-            ))
+            .query_one_raw(Statement::from_string(db.get_database_backend(), waiters))
             .await
             .unwrap()
             .unwrap();

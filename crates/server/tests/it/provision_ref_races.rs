@@ -91,7 +91,8 @@ applications:
 
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_referenced_app_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     let f = Fixture::new().await;
@@ -181,7 +182,8 @@ role_assignments:
 
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_referenced_user_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     race_user_delete("").await;
@@ -191,7 +193,8 @@ async fn apply_racing_the_deletion_of_a_referenced_user_does_not_deadlock() {
 /// never writes her row before the role assignment's FK check.
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_declared_unchanged_user_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     race_user_delete("users: [{ email: ann@example.com, display_name: Test User }]\n").await;
@@ -246,7 +249,8 @@ role_assignments:
 
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_declared_unchanged_group_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     race_group_delete("Approvers").await;
@@ -257,7 +261,8 @@ async fn apply_racing_the_deletion_of_a_declared_unchanged_group_does_not_deadlo
 /// (both compare `entity::fold::key`).
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_non_ascii_group_does_not_deadlock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
     );
     race_group_delete("ΟΜΑΣ").await;

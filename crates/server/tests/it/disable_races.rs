@@ -239,7 +239,8 @@ async fn federated_sign_in_refuses_a_user_disabled_while_it_waited() {
 /// the device stops polling at once.
 #[tokio::test]
 async fn device_deny_waits_for_a_user_deletion() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
     );
     let f = Fixture::new().await;

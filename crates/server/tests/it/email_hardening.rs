@@ -85,7 +85,8 @@ async fn invitee(f: &Fixture, token: &str) -> (Uuid, String, String) {
 
 #[tokio::test]
 async fn reset_answers_before_any_account_dependent_work() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "holds a table lock while requests run; SQLite's write lock covers the whole database"
     );
     let f = Fixture::with_email().await;
@@ -93,9 +94,15 @@ async fn reset_answers_before_any_account_dependent_work() {
     // While email_tokens is locked, any account-dependent step of the
     // request would block; the answer must not wait for it.
     let lock = oauth_server::db::begin(&f.db).await.unwrap();
-    lock.execute_unprepared("LOCK TABLE email_tokens IN ACCESS EXCLUSIVE MODE")
-        .await
-        .unwrap();
+    // MySQL's table lock is a session's, not a transaction's (taking it
+    // commits): held on the transaction's connection until UNLOCK.
+    lock.execute_unprepared(if common::is_mysql() {
+        "LOCK TABLES email_tokens WRITE"
+    } else {
+        "LOCK TABLE email_tokens IN ACCESS EXCLUSIVE MODE"
+    })
+    .await
+    .unwrap();
     for email in [ANN, "nobody@example.com"] {
         let answer =
             tokio::time::timeout(std::time::Duration::from_secs(5), request_reset(&f, email));
@@ -105,6 +112,9 @@ async fn reset_answers_before_any_account_dependent_work() {
         );
     }
     assert_eq!(f.outbox_rows().await, 0, "nothing queued yet");
+    if common::is_mysql() {
+        lock.execute_unprepared("UNLOCK TABLES").await.unwrap();
+    }
     lock.commit().await.unwrap();
     f.settle().await;
     assert_eq!(f.outbox_rows().await, 1);

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::common::{flow::Fixture, mail::Capture};
-use chrono::{DateTime, Duration, FixedOffset, SubsecRound};
+use chrono::{DateTime, Duration, FixedOffset};
 use entity::{enums::EmailTokenPurpose, outbox};
 use oauth_server::{
     jobs::outbox::{LEASE, Report, claim, run_once},
@@ -15,9 +15,9 @@ use tokio_util::sync::CancellationToken;
 
 type Clock = Arc<Mutex<DateTime<FixedOffset>>>;
 
-/// Postgres keeps microseconds; so does this clock, for exact compares.
+/// The stored precision, for exact compares.
 fn now_us() -> DateTime<FixedOffset> {
-    chrono::Utc::now().fixed_offset().trunc_subsecs(6)
+    crate::common::stored_now()
 }
 
 async fn queue_two(f: &Fixture) {

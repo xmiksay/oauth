@@ -16,9 +16,9 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use uuid::Uuid;
 
 /// A UUID literal as the backend stores it: text on Postgres, 16 bytes on
-/// SQLite.
+/// MySQL (`binary(16)`) and SQLite.
 fn u(id: Uuid) -> String {
-    if common::is_sqlite() {
+    if !matches!(common::backend(), common::Backend::Postgres) {
         format!("X'{}'", id.simple())
     } else {
         format!("'{id}'")
@@ -162,9 +162,15 @@ async fn grants_assignments_and_permissions_are_unique_per_principal() {
 async fn keys_lengths_and_provider_links_hold_without_the_application() {
     let f = Fixture::new().await;
     let t = u(f.tenant.id);
+    // `groups` is a reserved word on MySQL 8.
+    let table = if common::is_mysql() {
+        "`groups`"
+    } else {
+        "\"groups\""
+    };
     let group = |name: &str, key: &str| {
         format!(
-            "INSERT INTO groups (id, tenant_id, display_name, display_name_key) \
+            "INSERT INTO {table} (id, tenant_id, display_name, display_name_key) \
              VALUES ({}, {t}, '{name}', '{key}')",
             u(Uuid::now_v7())
         )

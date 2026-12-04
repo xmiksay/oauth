@@ -41,7 +41,8 @@ async fn migrated() -> (common::TestDb, DatabaseConnection) {
 
 #[tokio::test]
 async fn take_waits_and_try_take_skips_until_the_holder_ends() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "a second replica holding a job lock (SKIP LOCKED); SQLite is single-instance and try_take always succeeds (sqlite_backend covers its semantics)"
     );
     let (_pg, conn) = migrated().await;
@@ -80,7 +81,8 @@ async fn take_waits_and_try_take_skips_until_the_holder_ends() {
 
 #[tokio::test]
 async fn jobs_and_outbox_runs_skip_while_another_replica_holds_their_lock() {
-    crate::common::require_postgres!(
+    crate::common::require_backend!(
+        Postgres | MySql,
         "a second replica holding a job lock (SKIP LOCKED); SQLite is single-instance and try_take always succeeds (sqlite_backend covers its semantics)"
     );
     let (_pg, conn) = migrated().await;
