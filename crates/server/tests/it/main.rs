@@ -117,6 +117,7 @@ mod provision_secrets;
 mod provision_token_races;
 mod retired_tenant_slugs;
 mod schema_constraints;
+mod schema_upgrade;
 mod scope_removal_races;
 mod secret_expiry_warnings;
 mod serve;

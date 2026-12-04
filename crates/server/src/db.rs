@@ -1,6 +1,6 @@
 //! Database connection and startup migrations.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use anyhow::Context;
 use migration::{Migrator, MigratorTrait};
@@ -73,6 +73,24 @@ pub async fn migrate_and_reconcile(db: &DatabaseConnection, config: &Config) -> 
 /// instead of failing halfway on a missing column.
 pub async fn ensure_migrated(conn: &impl ConnectionTrait) -> anyhow::Result<()> {
     const HINT: &str = "run `oauth serve` or `oauth bootstrap` first to migrate it";
+    let Some(applied) = applied_migrations(conn).await? else {
+        anyhow::bail!("the database has no schema yet: {HINT}");
+    };
+    refuse_legacy(&applied)?;
+    let pending = Migrator::migrations()
+        .iter()
+        .filter(|m| !applied.contains(m.name()))
+        .count();
+    if pending > 0 {
+        anyhow::bail!("the database schema is {pending} migration(s) behind: {HINT}");
+    }
+    Ok(())
+}
+
+/// The recorded migration names, `None` without a `seaql_migrations` table.
+async fn applied_migrations(
+    conn: &impl ConnectionTrait,
+) -> anyhow::Result<Option<HashSet<String>>> {
     let backend = conn.get_database_backend();
     let exists = conn
         .query_one_raw(Statement::from_string(
@@ -85,9 +103,9 @@ pub async fn ensure_migrated(conn: &impl ConnectionTrait) -> anyhow::Result<()> 
         .transpose()?
         .unwrap_or(false);
     if !exists {
-        anyhow::bail!("the database has no schema yet: {HINT}");
+        return Ok(None);
     }
-    let applied: std::collections::HashSet<String> = conn
+    let applied = conn
         .query_all_raw(Statement::from_string(
             backend,
             "SELECT version FROM seaql_migrations",
@@ -97,12 +115,24 @@ pub async fn ensure_migrated(conn: &impl ConnectionTrait) -> anyhow::Result<()> 
         .iter()
         .map(|row| row.try_get::<String>("", "version"))
         .collect::<Result<_, _>>()?;
-    let pending = Migrator::migrations()
+    Ok(Some(applied))
+}
+
+/// A 0.3.0 (or older) database records the migrations the 0.4.0 baseline
+/// replaced. It must be converted by hand first: migrating it would fail
+/// with sea-orm's bare "migration file missing".
+fn refuse_legacy(applied: &HashSet<String>) -> anyhow::Result<()> {
+    if migration::LEGACY_MIGRATIONS
         .iter()
-        .filter(|m| !applied.contains(m.name()))
-        .count();
-    if pending > 0 {
-        anyhow::bail!("the database schema is {pending} migration(s) behind: {HINT}");
+        .any(|name| applied.contains(*name))
+    {
+        anyhow::bail!(
+            "the database still has the schema of oauth 0.3.0 or older (its \
+             `seaql_migrations` lists the pre-0.4.0 migrations). Upgrade it to 0.3.0 \
+             first if it is older, then convert it once with \
+             docs/upgrade/0.4.0-postgres.sql — back up first and stop every replica; \
+             the procedure is in docs/deploy.md (\"Upgrading to 0.4.0\")"
+        );
     }
     Ok(())
 }
@@ -116,8 +146,36 @@ async fn begin_migrated(db: &DatabaseConnection) -> anyhow::Result<DatabaseTrans
     ))
     .await
     .context("acquiring migration lock")?;
+    if let Some(applied) = applied_migrations(&txn).await? {
+        refuse_legacy(&applied)?;
+    }
     Migrator::up(&txn, None)
         .await
         .context("running migrations")?;
     Ok(txn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn refuses_a_database_with_pre_baseline_migrations() {
+        let err = refuse_legacy(&set(&["m20261013_000001_directory"])).unwrap_err();
+        assert!(
+            err.to_string().contains("docs/upgrade/0.4.0-postgres.sql"),
+            "{err}"
+        );
+        assert!(refuse_legacy(&set(&migration::LEGACY_MIGRATIONS)).is_err());
+    }
+
+    #[test]
+    fn accepts_a_baseline_or_empty_database() {
+        assert!(refuse_legacy(&set(&[migration::BASELINE])).is_ok());
+        assert!(refuse_legacy(&set(&[])).is_ok());
+    }
 }
