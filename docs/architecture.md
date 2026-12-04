@@ -35,8 +35,11 @@ the CORS origin index of apps written before it existed; a no-op once in line).
 `SYSTEM_TENANT_RENAME=1`, [deploy.md](deploy.md#system-tenant-slug)) before the slug and URI checks.
 
 State lives only in the database (sessions, codes, login transactions, rate
-limits): PostgreSQL or SQLite, picked by `DATABASE_URL`'s scheme
-(`db::backend::connect`). With Postgres multiple replicas are safe:
+limits): PostgreSQL, MySQL 8 or SQLite, picked by `DATABASE_URL`'s scheme
+(`db::backend::connect`; on MySQL `db::mysql::check_server` also refuses a
+database without the `utf8mb4_0900_bin` collation or a server rounding
+fractional seconds, [deploy.md](deploy.md#mysql)). With Postgres or MySQL
+multiple replicas are safe:
 migrations serialize on the `migrations` named lock, background jobs run each
 tick inside a transaction that tries their named lock (`SKIP LOCKED`) — one
 replica works, the others skip. SQLite is single-instance only (below).
@@ -44,11 +47,14 @@ replica works, the others skip. SQLite is single-instance only (below).
 ### Locks (`db::lock`, `db::locks`)
 
 No SQL is written by hand: every query is a sea-orm / sea-query builder, so
-the dialect is the backend's (Postgres and SQLite; MySQL 8 next).
+the dialect is the backend's (Postgres, MySQL 8, SQLite).
 
 - **Transactions** start only through `db::begin` (`clippy.toml` disallows
   `TransactionTrait::begin` / `transaction`): `BEGIN IMMEDIATE` on SQLite,
-  a plain `BEGIN` elsewhere. SQLite has one writer at a time; a deferred
+  `READ COMMITTED` on MySQL (set per top-level transaction, `db::Transactional`
+  tells a savepoint apart: InnoDB's default `REPEATABLE READ` would hide,
+  from a plain read after a lock wait, the commit the lock waited for),
+  a plain `BEGIN` on Postgres. SQLite has one writer at a time; a deferred
   transaction takes the write lock only at its first write, and two that
   both read first deadlock (each holds a snapshot the other's commit
   invalidates, so one fails with `SQLITE_BUSY` instead of waiting). Taking
@@ -70,11 +76,27 @@ the dialect is the backend's (Postgres and SQLite; MySQL 8 next).
   timestamp compared or ordered in SQL (`expires_at`, `audit_events.at`,
   `outbox.next_attempt_at`, `signing_keys.created_at`, ...) is always
   written by the application, never left to its `CURRENT_TIMESTAMP`
-  default (those columns are only read back as values).
+  default (those columns are only read back as values). MySQL keeps whole
+  seconds (`TIMESTAMP`, no portable precision) and must truncate, not round
+  (`TIME_TRUNCATE_FRACTIONAL`), so a stored time is never later than what
+  it records; never compare a stored time for equality with one that
+  wasn't read back (the outbox lease compares the row it read).
+- **No `RETURNING` on MySQL.** sea-orm reads an inserted / updated row back
+  by primary key there; `UPDATE` / `DELETE … RETURNING` don't exist, so a
+  single-use value (passkey challenge, email link, federation state) is
+  read, then deleted / updated by id under the same conditions: only the
+  caller whose statement changed the row (`rows_affected == 1`; sqlx
+  connects with `CLIENT_FOUND_ROWS`, so MySQL counts matched rows like the
+  others) gets it. "Insert unless present, and say whether" is
+  `db::insert_absent` (`ON CONFLICT DO NOTHING` elsewhere; MySQL's
+  stand-in `ON DUPLICATE KEY UPDATE pk = pk` reports a row either way and
+  takes no condition, so never use an upsert that must not overwrite).
 - **Constraint errors** (`db::errors`): the kind from sqlx's `ErrorKind`
-  (SQLSTATE on Postgres, the extended result code on SQLite); the unique key
-  a handler maps to a 409 is a `UniqueKey` (constraint name for Postgres,
-  table + columns for SQLite's `UNIQUE constraint failed: t.a, t.b`).
+  (SQLSTATE on Postgres, the error number on MySQL, the extended result
+  code on SQLite); the unique key a handler maps to a 409 is a `UniqueKey`
+  (constraint name for Postgres, `table.name` at the end of MySQL's
+  `Duplicate entry '…' for key 'users.users_tenant_email'`, table + columns
+  for SQLite's `UNIQUE constraint failed: t.a, t.b`).
 - **Search** (`api::search`) is `LOWER(col) LIKE` with the term folded in
   Rust. SQLite's `LOWER` and `LIKE` fold ASCII only, so there a search
   matches non-ASCII letters case-sensitively (`Ž` ≠ `ž`); uniqueness and
@@ -88,6 +110,11 @@ the dialect is the backend's (Postgres and SQLite; MySQL 8 next).
   and `KeyShare` → share; SQLite has no row locks (a write transaction holds
   the database, so every lock is implied). The global lock order is
   unchanged: IdP → user → application → consent / session → tokens.
+  On MySQL a locking read locks the index entries it walks, and an FK check
+  share-locks the referenced key's entry — for the composite `(tenant_id,
+  id)` keys the very index a `WHERE tenant_id = ?` lock walks. So a lock
+  over a tenant's rows that a concurrent FK check may need lists the ids
+  first and locks them by primary key (`provision::idps::lock_all`).
 - **Named locks** (`db::locks`) replaced Postgres advisory locks: one row per
   name in the `locks` table (`name varchar(128)` primary key), created on
   first use (insert, conflict ignored) and never deleted. `take` holds it
@@ -109,7 +136,13 @@ the dialect is the backend's (Postgres and SQLite; MySQL 8 next).
   migration transaction — like the migrator's own `seaql_migrations`; a
   replica losing a concurrent create finds the table and carries on). Only
   then does the migration transaction take the `migrations` row. A 0.3.0
-  database is refused before anything is created.
+  database is refused before anything is created. MySQL commits implicitly
+  around DDL, which would release the row at the first `CREATE`: there a
+  guard transaction (`db::begin_guard`) holds it while the migrations run
+  outside any transaction and the startup work after them runs in a
+  transaction of its own; the guard commits last. Replicas still migrate
+  one at a time, but a failed migration leaves its finished statements
+  ([deploy.md](deploy.md#mysql)).
 - Subqueries reading the table their UPDATE / DELETE writes are wrapped in a
   derived table (`db::materialized`; MySQL refuses them otherwise). JSON
   columns (string lists, claims, parked identities) are filtered in Rust
@@ -481,7 +514,7 @@ Multi-stage `Dockerfile` (node 22 → rust 1.99.0 → debian bookworm-slim, uid
 are Argo CD Applications of chart `oauth` in the deploy repo; their Secrets
 live in the ansible repo); the requirements any deployment must meet (apex + wildcard
 host and TLS, `Host` passed unchanged, probes, metrics port, Secret vs config
-env, one database (Postgres, or SQLite for a single instance), migrations
+env, one database (Postgres, MySQL 8, or SQLite for a single instance), migrations
 on startup, replicas) are in
 [deploy.md](deploy.md#deployment-requirements), and
 [examples/k8s.yml](examples/k8s.yml) is a non-authoritative Kubernetes example.

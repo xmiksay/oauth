@@ -59,7 +59,11 @@ are running, it drops their databases too.
 instead, which needs Docker — CI does that). `make test` then runs the same
 integration suite on SQLite (`make test-integration-sqlite`: one file per test
 under `target/it-sqlite/`, removed afterwards; nothing to install — SQLite is
-bundled).
+bundled) and on MySQL 8.4 (`make test-integration-mysql`: a throwaway
+RAM-backed `mysql:8.4` container on Docker with the server flags the
+application requires, stopped afterwards; or the server `TEST_MYSQL_URL`
+names, e.g. `mysql://root@127.0.0.1:3306/mysql`, with a database per test
+dropped after it).
 
 ## Web UI
 

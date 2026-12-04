@@ -2,7 +2,7 @@
 
 Entra-like multi-tenant identity provider: OAuth 2.1 / OpenID Connect with
 tenants, app registrations, delegated scopes + app roles, groups, consent and
-directory roles. Rust (Axum, SeaORM; Postgres, or SQLite for a single
+directory roles. Rust (Axum, SeaORM; Postgres, MySQL 8, or SQLite for a single
 instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oauth`.
 
 - Architecture: [docs/architecture.md](../docs/architecture.md), HTTP surface: [docs/http.md](../docs/http.md), SPA: [docs/frontend.md](../docs/frontend.md),
@@ -23,7 +23,7 @@ instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oaut
 | `crates/migration/` | `sea-orm-migration` Migrator: a portable baseline + later migrations (sea-query builders only, no raw SQL; shared builders in `cols.rs`), append-only; `locks.rs` = the `locks` table `db::migrate` creates before migrating; 0.3.0 databases are converted once to the baseline by `docs/upgrade/0.4.0-postgres.sql` |
 | `web/` | Vite + Vue 3 + TS + Tailwind + Pinia SPA (`/` portal, `/login`, `/logout`, `/device`, `/myaccount`, `/admin` on each tenant host); conventions below |
 | `docs/examples/k8s.yml` | Non-authoritative Kubernetes example (ConfigMap, Deployment, Service, PDB, Ingress for apex + `*.` wildcard); used by no real deployment; the real ones are chart `oauth` in the deploy repo `Sourcelab/deploy` (Argo CD). Requirements every deployment must meet: [docs/deploy.md](../docs/deploy.md#deployment-requirements) |
-| `.github/workflows/ci.yml` | `gate` (`make lint` + `make test` minus the SQLite run + `make web-build`), `sqlite` (`make test-integration-sqlite`, parallel) and `docker` (build only) on PR, push to `main` and `v*` tags; `publish` pushes to GHCR (`:main` + `:sha-<short>` + `:main-<YYYYMMDDHHmmss>` (commit time, UTC) from `main`, `:X.Y.Z` from `vX.Y.Z`, which must equal the workspace version, be on `main` and not be in GHCR yet; releases build without cache). CI never deploys: Argo CD (`Sourcelab/deploy`, chart `oauth`) rolls test.oauth.cz to the newest `main-*` and oauth.cz to the newest `X.Y.Z`. Actions pinned by SHA. Environments, release procedure: [docs/deploy.md](../docs/deploy.md) |
+| `.github/workflows/ci.yml` | `gate` (`make lint` + `make test` minus the SQLite and MySQL runs + `make web-build`), `sqlite` (`make test-integration-sqlite`) and `mysql` (`make test-integration-mysql`) in parallel, and `docker` (build only) on PR, push to `main` and `v*` tags; `publish` pushes to GHCR (`:main` + `:sha-<short>` + `:main-<YYYYMMDDHHmmss>` (commit time, UTC) from `main`, `:X.Y.Z` from `vX.Y.Z`, which must equal the workspace version, be on `main` and not be in GHCR yet; releases build without cache). CI never deploys: Argo CD (`Sourcelab/deploy`, chart `oauth`) rolls test.oauth.cz to the newest `main-*` and oauth.cz to the newest `X.Y.Z`. Actions pinned by SHA. Environments, release procedure: [docs/deploy.md](../docs/deploy.md) |
 
 ## Commands (always via make; `CARGO_BUILD_JOBS=4` is exported)
 
@@ -35,10 +35,11 @@ instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oaut
 | `make build` / `make web-build` | release binary + SPA / SPA only |
 | `make lint` | `lint-rust` (`cargo fmt --check`, clippy `-D warnings`) + `lint-web` (eslint, vue-tsc) |
 | `make fmt` | `cargo fmt` |
-| `make test` | `test-unit` + `test-integration` + `test-integration-sqlite` + `web-test` |
+| `make test` | `test-unit` + `test-integration` + `test-integration-sqlite` + `test-integration-mysql` + `web-test` |
 | `make test-unit` | `cargo test --workspace --lib --bins` |
 | `make test-integration` | `cargo test --workspace --test '*'`: one fresh database per test on `TEST_DATABASE_URL` (default the local `postgres://postgres@localhost:5432/postgres`: a TCP superuser URL, Postgres ≥ 17; dropped after the test); `TEST_DATABASE_URL=` (empty) → testcontainers Postgres 17 (Docker; what CI runs) |
-| `make test-integration-sqlite` | the same suite with `TEST_BACKEND=sqlite`: one SQLite file per test under `target/it-sqlite/` (removed after the test); tests that can't apply there start with `common::require_postgres!(reason)` — the ONE skip mechanism, keep its uses minimal |
+| `make test-integration-sqlite` | the same suite with `TEST_BACKEND=sqlite`: one SQLite file per test under `target/it-sqlite/` (removed after the test) |
+| `make test-integration-mysql` | the same suite with `TEST_BACKEND=mysql`: a database per test on `TEST_MYSQL_URL` if set, else on a throwaway `mysql:8.4` container (RAM-backed, `--sql-mode` = `MYSQL_SQL_MODE`) the target starts and stops. Tests that can't apply to a backend start with `common::require_backend!(Postgres \| MySql, reason)` — the ONE skip mechanism, keep its uses minimal and backend-specific |
 | `make test-db-clean` | drop `oauth_it_*` databases and roles that killed test runs left on `TEST_DATABASE_URL` — only while no tests run (it drops live ones too) |
 | `make docker` | build image (`IMAGE=` to override tag), `GIT_SHA` build arg = the checkout's HEAD |
 | `make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read\|read-write] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]` | migrate, then create the system tenant (`SYSTEM_TENANT_SLUG`, or `TENANT`, named `TENANT_NAME` when created) + Global Admin (named `DISPLAY_NAME` when created) and / or a client-credentials app holding a management API role (idempotent; `RESET=1` issues a new one-time password, `ROTATE=1` a new client secret; either is printed once; `ADOPT=1` takes over an existing app that holds no provisioning role; `OUTPUT=json`: exactly one JSON object on stdout, logs on stderr, nothing on stdout on failure — [docs/provisioning.md](../docs/provisioning.md#--output-json)) |
@@ -51,8 +52,10 @@ both; bump them deliberately and together with any lint fallout.
 ## Environment
 
 See `.env.example` (authoritative, commented). Required: `DATABASE_URL`
-(scheme picks the backend: `postgres://…`, or `sqlite:///path/oauth.db` —
-SQLite is single-instance only, [docs/deploy.md](../docs/deploy.md#deployment-requirements)),
+(scheme picks the backend: `postgres://…`, `mysql://…` — MySQL ≥ 8.0, a
+`utf8mb4_0900_bin` database and `TIME_TRUNCATE_FRACTIONAL` in `sql_mode`,
+checked at connect ([docs/deploy.md](../docs/deploy.md#mysql)) — or
+`sqlite:///path/oauth.db` — SQLite is single-instance only, [docs/deploy.md](../docs/deploy.md#deployment-requirements)),
 `PUBLIC_URL`, `OAUTH_MASTER_KEY` (32 bytes base64). Optional with defaults:
 `LISTEN_ADDR` (0.0.0.0:8080), `METRICS_ADDR` (0.0.0.0:9090), `LOG_FORMAT`
 (text|json), `RUST_LOG`, `KEY_ROTATION_DAYS` (90), `KEY_PREPUBLISH_HOURS` (48),
@@ -105,10 +108,10 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   a `locks` row `FOR UPDATE` [`SKIP LOCKED`], transaction-scoped; per tenant
   via `locks::per_tenant`), never an advisory lock. Rationale and the list of
   names: [docs/architecture.md](../docs/architecture.md#locks-dblock-dblocks).
-- Backends: Postgres and SQLite (`db::backend`; MySQL is next, so keep code
-  backend-neutral, never `DbBackend::Postgres`-only). Start transactions
+- Backends: Postgres, MySQL 8 and SQLite (`db::backend`, `db::mysql`; keep
+  code backend-neutral, never `DbBackend::Postgres`-only). Start transactions
   ONLY with `db::begin` (`BEGIN IMMEDIATE` on SQLite: writers serialized,
-  no read-then-write deadlock; `clippy.toml` disallows
+  no read-then-write deadlock; `READ COMMITTED` on MySQL; `clippy.toml` disallows
   `TransactionTrait::begin` / `transaction`); `db::begin_guard` only for a
   job transaction holding nothing but a leader lock while others do the
   work. Inside a transaction never write through another connection (`db`
@@ -121,6 +124,17 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   `violates_foreign_key`, `violates_any_unique`); a new 409-mapped key gets a
   `UniqueKey` const matching its migration. SQLite's `LOWER` / `LIKE` fold
   ASCII only (search is case-sensitive for non-ASCII there).
+  MySQL has no `RETURNING`: never `exec_with_returning` on an UPDATE /
+  DELETE (single-use values: read, then a conditional DELETE / UPDATE by id,
+  `rows_affected == 1` wins); "insert unless present, did it?" is
+  `db::insert_absent` (not `on_conflict … do_nothing`, whose MySQL stand-in
+  reports a row either way); no conditional upsert (`action_and_where` is
+  dropped by MySQL's `ON DUPLICATE KEY UPDATE`). MySQL stores whole seconds:
+  compare a stored time for equality only with one read back. A lock over a
+  tenant's rows that FK checks may meet lists the ids, then locks by
+  primary key ([docs/architecture.md](../docs/architecture.md#locks-dblock-dblocks)).
+  Migrations on MySQL run outside a transaction under a guard holding the
+  lock (DDL commits implicitly): a failed one isn't rolled back.
 - Metric labels must stay bounded (route templates, fixed enums) — never raw
   paths, tenant slugs, methods or user input.
 - Build identity (`build_info`): `crates/server/build.rs` bakes the commit from

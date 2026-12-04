@@ -144,7 +144,8 @@ still verifies the RP ID hash and the exact origin per tenant, so it is only
 ever accepted by the apex tenant.
 
 **Database.** `DATABASE_URL`'s scheme picks the backend: `postgres://`
-(PostgreSQL) or `sqlite://` (SQLite, below). One PostgreSQL database shared by
+(PostgreSQL), `mysql://` (MySQL 8, below) or `sqlite://` (SQLite, below).
+One PostgreSQL (or MySQL) database shared by
 all replicas; it holds all state (sessions, codes, login transactions, rate
 limits), so the app is otherwise stateless and needs no sticky sessions or
 volumes. The
@@ -179,14 +180,64 @@ three files). Foreign keys are enforced and WAL is on. Search fields match
 non-ASCII letters case-sensitively (SQLite's `LOWER` folds ASCII only). A
 0.3.0 deployment is always Postgres: there is no conversion to SQLite.
 
+### MySQL
+
+`DATABASE_URL=mysql://oauth:…@db:3306/oauth`: MySQL 8.0 or newer (CI runs
+8.4; MariaDB is refused), any number of replicas as with Postgres. Startup
+(`db::mysql`) refuses a server that doesn't meet these:
+
+- **The database's collation is `utf8mb4_0900_bin`:** `CREATE DATABASE
+  oauth CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`. Tables take it at
+  creation, and it decides what unique keys and lookups (client IDs, slugs,
+  identifier URIs, redirect URIs) treat as equal: the server default
+  `utf8mb4_0900_ai_ci` ignores case and accents, `utf8mb4_bin` trailing
+  spaces. Case-insensitive matching (emails, group names) uses stored folded
+  keys, as on every backend.
+- **`sql_mode` includes `TIME_TRUNCATE_FRACTIONAL`** (server option, e.g.
+  `--sql-mode=` 8.4's default list plus it, as the Makefile's
+  `MYSQL_SQL_MODE`; a parameter group on a managed service). Timestamps
+  are whole seconds on MySQL (the portable column type carries no
+  precision); MySQL would round a fraction up, stamping rows a moment in the
+  future, so a message queued "now" wouldn't be due and an expiry set to
+  "now" wouldn't have passed.
+- The user needs DDL rights on the database (migrations), as on Postgres.
+
+Further notes:
+
+- **TLS.** sqlx uses TLS when the server offers it; verify it with
+  `?ssl-mode=verify_identity&ssl-ca=/path/ca.pem`. The image is built
+  without sqlx's RSA support (the `rsa` crate has RUSTSEC-2023-0071), so a
+  `caching_sha2_password` login over plain TCP fails whenever the server's
+  password cache is cold (after a restart). Use TLS.
+- **Migrations and replicas.** MySQL commits implicitly around every DDL
+  statement, so migrations can't share a transaction with their lock. The
+  `migrations` lock row is held instead by a separate guard transaction for
+  the whole run — replicas starting together still migrate one at a time,
+  and the second finds nothing pending. But a migration that fails halfway
+  is not rolled back: the statements before the failure stay (the version
+  is recorded only on success), and the next start fails on them. Back up
+  before upgrading, and on a failed migration restore the backup (or undo
+  the partial migration by hand) before starting again.
+- **Timestamps** are `TIMESTAMP` columns, stored in UTC (sqlx sets the
+  session time zone to `+00:00`) and limited to 2038-01-19. The application
+  writes nothing more than two years ahead (client secrets: 730 days at
+  most); a later release moves MySQL to wider columns well before that.
+  Second precision means ordering ties inside one second fall back to the
+  UUIDv7 ids.
+- **Isolation.** Transactions run at `READ COMMITTED` (set per transaction;
+  the server default `REPEATABLE READ` would hide commits the locking
+  protocols rely on).
+- A 0.3.0 deployment is always Postgres: there is no conversion to MySQL.
+
 ## CI jobs
 
 | Job | Runs on | Does |
 |---|---|---|
-| `gate` | PR, push to `main`, `v*` tag | `make lint`, `make test` without the SQLite run (`test-unit test-integration web-test`, Postgres via testcontainers), `make web-build` |
+| `gate` | PR, push to `main`, `v*` tag | `make lint`, `make test` without the SQLite and MySQL runs (`test-unit test-integration web-test`, Postgres via testcontainers), `make web-build` |
 | `sqlite` | same, beside `gate` | `make test-integration-sqlite`: the whole integration suite on SQLite (reads `gate`'s Rust cache, never saves) |
+| `mysql` | same, beside `gate` | `make test-integration-mysql`: the whole integration suite on a throwaway MySQL 8.4 container (same cache rule) |
 | `docker` | same | builds the `Dockerfile` (no push), writes the GHA layer cache |
-| `publish` | push to `main`, `v*` tag (this repo only, never PRs) | after `gate` + `sqlite` + `docker`: builds and pushes |
+| `publish` | push to `main`, `v*` tag (this repo only, never PRs) | after `gate` + `sqlite` + `mysql` + `docker`: builds and pushes |
 
 Runs are serialised per ref (`concurrency: ci-<ref>`), so images are
 published in push order. A new push to a PR cancels its running

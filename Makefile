@@ -11,6 +11,11 @@ export CARGO_BUILD_JOBS
 TEST_DATABASE_URL ?= postgres://postgres@localhost:5432/postgres
 export TEST_DATABASE_URL
 
+# MySQL integration runs: the image and the sql_mode the application needs
+# (8.4's default plus TIME_TRUNCATE_FRACTIONAL, see db::mysql).
+MYSQL_TAG := 8.4
+MYSQL_SQL_MODE := ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,TIME_TRUNCATE_FRACTIONAL
+
 IMAGE ?= ghcr.io/xmiksay/oauth:dev
 NPM := npm --prefix web
 
@@ -26,7 +31,7 @@ NVM = want=$$(cat .nvmrc); have=$$(node --version 2>/dev/null | sed 's/^v\([0-9]
 DOTENV = set -a; [ -f .env ] && . ./.env; set +a;
 
 .PHONY: help build run dev-db web-dev lint lint-rust lint-web fmt test test-unit \
-	test-integration test-integration-sqlite test-db-clean web-test web-build docker bootstrap apply telegram-webhook clean
+	test-integration test-integration-sqlite test-integration-mysql test-db-clean web-test web-build docker bootstrap apply telegram-webhook clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -57,7 +62,7 @@ lint-web: ## eslint, vue-tsc
 fmt: ## Format Rust sources
 	cargo fmt --all
 
-test: test-unit test-integration test-integration-sqlite web-test ## Run every test suite (integration on Postgres and SQLite)
+test: test-unit test-integration test-integration-sqlite test-integration-mysql web-test ## Run every test suite (integration on Postgres, SQLite and MySQL)
 
 test-unit: ## Rust unit tests (lib + bin)
 	cargo test --workspace --lib --bins
@@ -67,6 +72,26 @@ test-integration: ## Rust integration tests on Postgres (local server at TEST_DA
 
 test-integration-sqlite: ## Rust integration tests on SQLite (one file per test under target/it-sqlite/)
 	TEST_BACKEND=sqlite cargo test --workspace --test '*'
+
+# A throwaway MySQL server (RAM-backed, removed afterwards) unless
+# TEST_MYSQL_URL names one; either way a database per test. The flags are
+# what the application requires (docs/deploy.md, "MySQL").
+test-integration-mysql: ## Rust integration tests on MySQL 8.4 (server at TEST_MYSQL_URL; unset → a throwaway Docker container)
+	@if [ -n "$(TEST_MYSQL_URL)" ]; then \
+	  TEST_BACKEND=mysql TEST_MYSQL_URL="$(TEST_MYSQL_URL)" cargo test --workspace --test '*'; \
+	else \
+	  name=oauth-it-mysql-$$$$; \
+	  docker run -d --rm --name $$name -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -p 127.0.0.1::3306 \
+	    --tmpfs /var/lib/mysql mysql:$(MYSQL_TAG) --sql-mode=$(MYSQL_SQL_MODE) \
+	    --max-connections=1000 --skip-log-bin >/dev/null || exit 1; \
+	  trap 'docker stop $$name >/dev/null' EXIT; \
+	  for i in $$(seq 120); do \
+	    docker logs $$name 2>&1 | grep -q 'ready for connections.*port: 3306' && break; sleep 1; \
+	  done; \
+	  port=$$(docker port $$name 3306/tcp | head -n1 | sed 's/.*://'); \
+	  TEST_BACKEND=mysql TEST_MYSQL_URL="mysql://root@127.0.0.1:$$port/mysql" \
+	    cargo test --workspace --test '*'; \
+	fi
 
 web-test: ## Frontend unit tests (vitest)
 	$(NVM) $(NPM) run test
