@@ -12,7 +12,8 @@ and not tested; the requirements below are what any deployment must meet.
 ## Deployment requirements
 
 The image runs `oauth serve` as uid 10001 (read-only root filesystem is fine;
-it writes nothing to disk). One-off commands use the same image:
+it writes nothing to disk — except the database file with SQLite, which
+needs a writable volume). One-off commands use the same image:
 `oauth bootstrap --admin-email …` (first Global Admin, prints a one-time
 password; `--tenant` / `--provisioning-app` for a regular tenant and a
 client-credentials app; `--output json` for automation: one JSON object
@@ -142,9 +143,11 @@ host as RP ID, which browsers would also accept on its subdomains; the server
 still verifies the RP ID hash and the exact origin per tenant, so it is only
 ever accepted by the apex tenant.
 
-**Database.** One PostgreSQL database shared by all replicas; it holds all
-state (sessions, codes, login transactions, rate limits), so the app is
-otherwise stateless and needs no sticky sessions or volumes. The
+**Database.** `DATABASE_URL`'s scheme picks the backend: `postgres://`
+(PostgreSQL) or `sqlite://` (SQLite, below). One PostgreSQL database shared by
+all replicas; it holds all state (sessions, codes, login transactions, rate
+limits), so the app is otherwise stateless and needs no sticky sessions or
+volumes. The
 `DATABASE_URL` role needs DDL rights on it: every replica runs pending migrations on
 startup, all in one transaction holding the `migrations` row of the
 `locks` table (created by the first start; [architecture.md](architecture.md#locks-dblock-dblocks)), so
@@ -154,19 +157,36 @@ existing data is listed under [Upgrade notes](#upgrade-notes): run its
 pre-check before rolling out, or the new pods crash-loop until the data is
 fixed (the old ones keep serving).
 
-**Replicas.** Any number of replicas is safe, and two or more (with a
+**Replicas.** Any number of replicas is safe on PostgreSQL, and two or more (with a
 disruption budget keeping one available) avoid downtime on rollouts and node
 drains. Background jobs (key rotation, cleanup, outbox delivery) take a
 per-run named lock (a `locks` row, `SKIP LOCKED`), so only one replica does
 each run.
 
+**SQLite: single instance only.** `DATABASE_URL=sqlite:///var/lib/oauth/oauth.db`
+(absolute path; created on first start, migrated like Postgres) suits a
+small deployment: exactly ONE `oauth serve`, ever — no second replica and no
+rolling update with two pods overlapping (Kubernetes: `replicas: 1`,
+strategy `Recreate`). SQLite has no row locks, so writers are serialized
+instead (every write transaction is `BEGIN IMMEDIATE`, waiting up to 10 s
+for the current writer), and the jobs' leader locks are no-ops: a second
+`serve` would run every job twice. One-off `oauth bootstrap` / `apply` on the
+same host and file are fine (SQLite's file lock serializes them with
+`serve`). Put the file and its `-wal` / `-shm` siblings on a
+persistent volume (not NFS) writable by uid 10001; back up with
+`sqlite3 oauth.db ".backup backup.db"` (or stop the server and copy all
+three files). Foreign keys are enforced and WAL is on. Search fields match
+non-ASCII letters case-sensitively (SQLite's `LOWER` folds ASCII only). A
+0.3.0 deployment is always Postgres: there is no conversion to SQLite.
+
 ## CI jobs
 
 | Job | Runs on | Does |
 |---|---|---|
-| `gate` | PR, push to `main`, `v*` tag | `make lint`, `make test`, `make web-build` |
+| `gate` | PR, push to `main`, `v*` tag | `make lint`, `make test` without the SQLite run (`test-unit test-integration web-test`, Postgres via testcontainers), `make web-build` |
+| `sqlite` | same, beside `gate` | `make test-integration-sqlite`: the whole integration suite on SQLite (reads `gate`'s Rust cache, never saves) |
 | `docker` | same | builds the `Dockerfile` (no push), writes the GHA layer cache |
-| `publish` | push to `main`, `v*` tag (this repo only, never PRs) | after `gate` + `docker`: builds and pushes |
+| `publish` | push to `main`, `v*` tag (this repo only, never PRs) | after `gate` + `sqlite` + `docker`: builds and pushes |
 
 Runs are serialised per ref (`concurrency: ci-<ref>`), so images are
 published in push order. A new push to a PR cancels its running

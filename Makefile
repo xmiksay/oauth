@@ -26,11 +26,11 @@ NVM = want=$$(cat .nvmrc); have=$$(node --version 2>/dev/null | sed 's/^v\([0-9]
 DOTENV = set -a; [ -f .env ] && . ./.env; set +a;
 
 .PHONY: help build run dev-db web-dev lint lint-rust lint-web fmt test test-unit \
-	test-integration test-db-clean web-test web-build docker bootstrap apply telegram-webhook clean
+	test-integration test-integration-sqlite test-db-clean web-test web-build docker bootstrap apply telegram-webhook clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
 build: web-build ## Build the SPA and the release binary
 	cargo build --release --locked
@@ -57,13 +57,16 @@ lint-web: ## eslint, vue-tsc
 fmt: ## Format Rust sources
 	cargo fmt --all
 
-test: test-unit test-integration web-test ## Run every test suite
+test: test-unit test-integration test-integration-sqlite web-test ## Run every test suite (integration on Postgres and SQLite)
 
 test-unit: ## Rust unit tests (lib + bin)
 	cargo test --workspace --lib --bins
 
-test-integration: ## Rust integration tests (local Postgres at TEST_DATABASE_URL; empty → testcontainers)
-	cargo test --workspace --test '*'
+test-integration: ## Rust integration tests on Postgres (local server at TEST_DATABASE_URL; empty → testcontainers)
+	TEST_BACKEND=postgres cargo test --workspace --test '*'
+
+test-integration-sqlite: ## Rust integration tests on SQLite (one file per test under target/it-sqlite/)
+	TEST_BACKEND=sqlite cargo test --workspace --test '*'
 
 web-test: ## Frontend unit tests (vitest)
 	$(NVM) $(NPM) run test

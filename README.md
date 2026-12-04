@@ -56,7 +56,10 @@ connections each): on `too many clients already`, raise `max_connections` or
 run with `-- --test-threads=N`. `make test-db-clean` drops what killed runs left behind — never while tests
 are running, it drops their databases too.
 `TEST_DATABASE_URL=` (empty) starts a testcontainers Postgres 17 per test
-instead, which needs Docker — CI does that).
+instead, which needs Docker — CI does that). `make test` then runs the same
+integration suite on SQLite (`make test-integration-sqlite`: one file per test
+under `target/it-sqlite/`, removed afterwards; nothing to install — SQLite is
+bundled).
 
 ## Web UI
 
