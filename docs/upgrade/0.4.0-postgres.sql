@@ -29,12 +29,15 @@
 -- - The retired_tenant_slugs trigger and its function go: a composite FK
 --   to the system tenant's (id, system_slot) keeps its rows system-only.
 -- - now() defaults become CURRENT_TIMESTAMP.
--- - seaql_migrations then records only the baseline.
+-- - seaql_migrations then records only the baseline; the server applies
+--   the migrations after it at its next start, as on any 0.4.0 database.
 
 BEGIN;
 
--- The lock `oauth serve` / `bootstrap` take to migrate (`db::MIGRATION_LOCK_KEY`):
--- a replica started by mistake waits instead of interleaving.
+-- The lock 0.3.0's `oauth serve` / `bootstrap` take to migrate: a 0.3.0
+-- replica started by mistake waits instead of interleaving. (0.4.0 takes a
+-- row of its `locks` table instead; a 0.4.0 replica started meanwhile reads
+-- the 0.3.0 `seaql_migrations` rows and refuses to start until this commits.)
 SELECT pg_advisory_xact_lock(8025825153779591527);
 
 DO $$
@@ -61,7 +64,8 @@ BEGIN
         RAISE EXCEPTION 'no seaql_migrations table: this is not an oauth database';
     END IF;
     SELECT coalesce(array_agg(version ORDER BY version), '{}') INTO found FROM seaql_migrations;
-    IF found = ARRAY['m20261205_000001_baseline'] THEN
+    -- Later migrations may have run on top of the baseline.
+    IF 'm20261205_000001_baseline' = ANY(found) THEN
         RAISE EXCEPTION 'already converted to the 0.4.0 baseline: nothing to do';
     END IF;
     IF found IS DISTINCT FROM expected THEN

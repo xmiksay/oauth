@@ -10,12 +10,17 @@
 //! id order; later writes only re-take locks apply already holds, and
 //! [`ensure_locked`] refuses a grant created after [`lock`] ran.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, bail};
-use entity::applications;
-use sea_orm::{ConnectionTrait, Statement};
+use entity::{app_scopes, applications, consent_grants as cg};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    sea_query::Condition,
+};
 use uuid::Uuid;
+
+use crate::db::lock::{LockRows, RowLock};
 
 use super::{
     ctx::Ctx,
@@ -42,36 +47,58 @@ pub async fn lock(
 ) -> anyhow::Result<()> {
     let losing = losing_scopes(conn, cx, apps).await?;
     let deleted: Vec<Uuid> = deleted.iter().map(|a| a.id).collect();
-    let clients: Vec<String> = consents.iter().map(|c| c.client.clone()).collect();
-    let resources: Vec<String> = consents.iter().map(|c| c.resource.clone()).collect();
-    let rows = conn
-        .query_all_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "SELECT g.id FROM consent_grants g \
-             WHERE g.tenant_id = $1 AND ( \
-               g.resource_application_id = ANY($2) \
-               OR g.resource_application_id = ANY($3) OR g.client_application_id = ANY($3) \
-               OR (g.user_id IS NULL AND (g.managed OR EXISTS ( \
-                 SELECT 1 FROM unnest($4::text[], $5::text[]) AS p(client, resource) \
-                 JOIN applications c ON c.tenant_id = g.tenant_id \
-                   AND c.id = g.client_application_id AND c.client_id = p.client \
-                 JOIN applications r ON r.tenant_id = g.tenant_id \
-                   AND r.id = g.resource_application_id AND r.client_id = p.resource)))) \
-             ORDER BY g.id FOR UPDATE OF g",
-            [
-                cx.tenant_id.into(),
-                losing.into(),
-                deleted.into(),
-                clients.into(),
-                resources.into(),
-            ],
-        ))
+    // Declared pairs by app id. The apps are locked (`app_locks`), so their
+    // client_ids can't change before the grants are.
+    let names: Vec<&str> = consents
+        .iter()
+        .flat_map(|c| [c.client.as_str(), c.resource.as_str()])
+        .collect();
+    let ids: HashMap<String, Uuid> = applications::Entity::find()
+        .select_only()
+        .column(applications::Column::ClientId)
+        .column(applications::Column::Id)
+        .filter(applications::Column::TenantId.eq(cx.tenant_id))
+        .filter(applications::Column::ClientId.is_in(names))
+        .into_tuple::<(String, Uuid)>()
+        .all(conn)
+        .await
+        .context("resolving declared consents")?
+        .into_iter()
+        .collect();
+    let admin = consents
+        .iter()
+        .filter_map(|c| Some((*ids.get(&c.client)?, *ids.get(&c.resource)?)))
+        .fold(
+            Condition::any().add(cg::Column::Managed.eq(true)),
+            |any, (client, resource)| {
+                any.add(
+                    Condition::all()
+                        .add(cg::Column::ClientApplicationId.eq(client))
+                        .add(cg::Column::ResourceApplicationId.eq(resource)),
+                )
+            },
+        );
+    let writable = Condition::any()
+        .add(cg::Column::ResourceApplicationId.is_in(losing))
+        .add(cg::Column::ResourceApplicationId.is_in(deleted.iter().copied()))
+        .add(cg::Column::ClientApplicationId.is_in(deleted))
+        .add(
+            Condition::all()
+                .add(cg::Column::UserId.is_null())
+                .add(admin),
+        );
+    let locked: Vec<Uuid> = cg::Entity::find()
+        .select_only()
+        .column(cg::Column::Id)
+        .filter(cg::Column::TenantId.eq(cx.tenant_id))
+        .filter(writable)
+        .order_by_asc(cg::Column::Id)
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
+        .into_tuple()
+        .all(conn)
         .await
         .context("locking consent grants")?;
-    for row in rows {
-        let id: Uuid = row.try_get("", "id").context("reading consent grant id")?;
-        cx.locked_grants.insert(id);
-    }
+    cx.locked_grants.extend(locked);
     Ok(())
 }
 
@@ -83,27 +110,33 @@ async fn losing_scopes(
     apps: &[AppSpec],
 ) -> anyhow::Result<Vec<Uuid>> {
     let locked: Vec<Uuid> = cx.locked_apps.iter().copied().collect();
-    let rows = conn
-        .query_all_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "SELECT s.application_id, a.client_id, s.value FROM app_scopes s \
-             JOIN applications a ON a.tenant_id = s.tenant_id AND a.id = s.application_id \
-             WHERE s.tenant_id = $1 AND s.managed AND s.application_id = ANY($2)",
-            [cx.tenant_id.into(), locked.into()],
-        ))
+    let client_ids: HashMap<Uuid, String> = applications::Entity::find()
+        .select_only()
+        .column(applications::Column::Id)
+        .column(applications::Column::ClientId)
+        .filter(applications::Column::TenantId.eq(cx.tenant_id))
+        .filter(applications::Column::Id.is_in(locked.iter().copied()))
+        .into_tuple::<(Uuid, String)>()
+        .all(conn)
+        .await
+        .context("reading managed scopes")?
+        .into_iter()
+        .collect();
+    let managed: Vec<(Uuid, String)> = app_scopes::Entity::find()
+        .select_only()
+        .column(app_scopes::Column::ApplicationId)
+        .column(app_scopes::Column::Value)
+        .filter(app_scopes::Column::TenantId.eq(cx.tenant_id))
+        .filter(app_scopes::Column::Managed.eq(true))
+        .filter(app_scopes::Column::ApplicationId.is_in(locked))
+        .into_tuple()
+        .all(conn)
         .await
         .context("reading managed scopes")?;
-    let scopes = rows
-        .iter()
-        .map(|r| {
-            Ok((
-                r.try_get::<Uuid>("", "application_id")?,
-                r.try_get::<String>("", "client_id")?,
-                r.try_get::<String>("", "value")?,
-            ))
-        })
-        .collect::<Result<Vec<_>, sea_orm::DbErr>>()
-        .context("reading managed scopes")?;
+    let scopes: Vec<(Uuid, String, String)> = managed
+        .into_iter()
+        .filter_map(|(id, value)| Some((id, client_ids.get(&id)?.clone(), value)))
+        .collect();
     Ok(removed_from(&scopes, apps))
 }
 

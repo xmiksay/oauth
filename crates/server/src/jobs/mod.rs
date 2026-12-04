@@ -1,8 +1,8 @@
 //! Background jobs, spawned by `serve` once migrations are applied. Every
-//! run happens in a transaction that first takes
-//! `pg_try_advisory_xact_lock(job key)`: with several replicas exactly one
-//! does the work per tick, the others skip, and a crashed leader's lock is
-//! released with its connection.
+//! run happens in a transaction that first tries the job's named lock
+//! ([`try_lock`], a `locks` row taken `FOR UPDATE SKIP LOCKED`): with
+//! several replicas exactly one does the work per tick, the others skip,
+//! and a crashed leader's lock is released with its connection.
 
 pub mod outbox;
 pub mod rotation;
@@ -12,36 +12,30 @@ pub mod sweeper;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use tokio::{task::JoinHandle, time::MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use crate::{app::AppState, backchannel::deliver::Notifier, mail::SmtpMailer};
 
-/// "oauthswp" in ASCII.
-pub const SWEEPER_LOCK_KEY: i64 = 0x6f61_7574_6873_7770;
-/// "oauthrot" in ASCII.
-pub const ROTATION_LOCK_KEY: i64 = 0x6f61_7574_6872_6f74;
-/// "oauthsxp" in ASCII.
-pub const SECRET_EXPIRY_LOCK_KEY: i64 = 0x6f61_7574_6873_7870;
+pub const SWEEPER_LOCK: &str = "job:sweeper";
+pub const ROTATION_LOCK: &str = "job:rotation";
+pub const SECRET_EXPIRY_LOCK: &str = "job:secret-expiry";
 
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const ROTATE_EVERY: Duration = Duration::from_secs(300);
 const OUTBOX_EVERY: Duration = Duration::from_secs(10);
 const SECRET_EXPIRY_EVERY: Duration = Duration::from_secs(3600);
 
-/// `true` if this transaction now holds the job's leader lock.
-pub async fn try_lock(txn: &DatabaseTransaction, key: i64) -> anyhow::Result<bool> {
-    let row = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            txn.get_database_backend(),
-            "SELECT pg_try_advisory_xact_lock($1) AS locked",
-            [key.into()],
-        ))
+/// `true` if `txn` (begun on `db`) now holds the job's leader lock `name`.
+pub async fn try_lock(
+    db: &DatabaseConnection,
+    txn: &DatabaseTransaction,
+    name: &str,
+) -> anyhow::Result<bool> {
+    crate::db::locks::try_take(db, txn, name)
         .await
-        .context("taking job lock")?
-        .context("advisory lock query returned no row")?;
-    row.try_get("", "locked").context("reading job lock result")
+        .context("taking job lock")
 }
 
 /// Awaits `job` on its own task, so a panic in one run is logged instead

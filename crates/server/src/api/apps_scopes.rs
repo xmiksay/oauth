@@ -10,7 +10,7 @@ use axum::{
 use entity::{StringList, app_scopes, applications, consent_grants};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    QueryFilter, QueryOrder, TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +23,7 @@ use super::{
     guard::conflict_on_unique,
     set_changed, ts, validate,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     app::AppState,
     audit::{EventType, Target},
@@ -235,7 +236,7 @@ pub(crate) async fn delete_scope(
         .filter(consent_grants::Column::TenantId.eq(app.tenant_id))
         .filter(consent_grants::Column::ResourceApplicationId.eq(app.id))
         .order_by_asc(consent_grants::Column::Id)
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .all(conn)
         .await?;
     let now = chrono::Utc::now().fixed_offset();

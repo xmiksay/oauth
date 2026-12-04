@@ -2,15 +2,14 @@
 //! to a row, sealing the secret, and the per-tenant email-domain rule.
 
 use entity::identity_providers;
-use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement,
-};
+use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{app_body::nullable, idp_rules as rules, idp_validate as v, set_changed};
 use crate::{
     config::Config,
+    db,
     error::{AppError, AppResult},
     federation::idps,
 };
@@ -52,12 +51,7 @@ pub async fn ensure_domains_free(
 ) -> AppResult<()> {
     // Serialized per tenant: two concurrent writes must not both find a
     // domain free and both claim it.
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        "SELECT pg_advisory_xact_lock(hashtextextended('idp-domains:' || $1::text, 0))",
-        [tenant_id.into()],
-    ))
-    .await?;
+    db::locks::take(conn, &db::locks::per_tenant("idp-domains", tenant_id)).await?;
     let others = identity_providers::Entity::find()
         .filter(identity_providers::Column::TenantId.eq(tenant_id))
         .filter(identity_providers::Column::Id.ne(except))

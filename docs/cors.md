@@ -11,9 +11,19 @@ exists **only** on discovery, JWKS, `/oauth2/token`, `/oauth2/revoke` and
 CSRF-checked by `Origin`; `GET` is a navigation).
 
 - **Allowed origins of an app** = its explicit `web_origins` ∪, for a public
-  client only, the origins of its `redirect_uris` (computed per request, never
-  stored; post-logout URIs don't count). A confidential client's redirect URIs
-  are server-side callbacks, so they grant nothing.
+  client only, the origins of its `redirect_uris` (post-logout URIs don't
+  count). A confidential client's redirect URIs are server-side callbacks, so
+  they grant nothing. One derivation (`entity::origins::effective_origins`,
+  re-exported as `cors::effective_origins`); its result is indexed in
+  `application_origins` (`tenant_id`, `origin`, `application_id`; primary key
+  in that order, so `(tenant_id, origin)` is an index prefix; composite FK to
+  the app, cascading). Every `ActiveModel` write of an app rewrites the app's
+  rows on the same transaction (`applications`' `after_save` →
+  `entity::origins::sync`), so write apps only through `ActiveModel::insert`
+  / `update`; startup backfills apps written before the index
+  (`cors::origins::reconcile_all`). "Some app of the tenant allows it" is one
+  indexed lookup on `(tenant_id, origin)`, then `cors::allows` on the matched
+  apps themselves.
 - **Origin format:** exactly what a browser sends — `https://host[:port]` or
   `http://127.0.0.1|[::1][:port]`, lowercase, no default port, no path,
   trailing slash, query, fragment, userinfo or wildcard (`cors::validate_origin`,

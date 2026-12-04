@@ -14,8 +14,8 @@ Single binary `oauth` (crate `crates/server`):
   in-flight migration).
 - `oauth telegram set-webhook` — registers `{PUBLIC_URL}/telegram/webhook` with the bot.
 - `oauth bootstrap --admin-email … [--display-name …] [--reset-password]` —
-  runs migrations, then (in one transaction holding a dedicated advisory lock,
-  so concurrent runs serialize) applies the system-slug rule below, creates
+  runs migrations, then (in one transaction holding the `bootstrap` named
+  lock, so concurrent runs serialize) applies the system-slug rule below, creates
   the system tenant (slug `SYSTEM_TENANT_SLUG`, default `system`) if missing and the
   admin if missing, ensures the admin holds `GlobalAdmin`, and prints a
   one-time password (`must_change_password = true`) to stdout. An existing
@@ -26,16 +26,55 @@ Single binary `oauth` (crate `crates/server`):
 - `oauth apply -f tenant.yaml [--dry-run]` — declarative tenant state ([provisioning.md](provisioning.md)).
 
 Migrations: all pending ones run in a single transaction that first takes
-`pg_advisory_xact_lock(MIGRATION_LOCK_KEY)` (replicas serialize; released exactly on
+the `migrations` named lock (below; replicas serialize; released exactly on
 commit/rollback), so they must be transaction-safe (no `CREATE INDEX CONCURRENTLY`).
+The same transaction then backfills derived rows (`cors::origins::reconcile_all`:
+the CORS origin index of apps written before it existed; a no-op once in line).
 `serve` then, in that transaction, reconciles the system tenant's slug with `SYSTEM_TENANT_SLUG`
 (`directory::reconcile_system_slug`: refuse a mismatch, or rename + audit with
 `SYSTEM_TENANT_RENAME=1`, [deploy.md](deploy.md#system-tenant-slug)) before the slug and URI checks.
 
 State lives only in PostgreSQL (sessions, codes, login transactions, rate
-limits). Multiple replicas are safe: migrations serialize on the advisory lock,
-background jobs run each tick inside a transaction holding
-`pg_try_advisory_xact_lock(job key)` — one replica works, the others skip.
+limits). Multiple replicas are safe: migrations serialize on the `migrations`
+named lock, background jobs run each tick inside a transaction that tries
+their named lock (`SKIP LOCKED`) — one replica works, the others skip.
+
+### Locks (`db::lock`, `db::locks`)
+
+No SQL is written by hand: every query is a sea-orm / sea-query builder, so
+the dialect is the backend's (Postgres today; SQLite and MySQL 8 next).
+
+- **Row locks** go through ONE helper, `db::lock` (`RowLock` +
+  `LockRows::lock_rows(backend, …)` / `lock_rows_skip_locked`, `db::lock::apply`
+  for a bare sea-query `SELECT`). Postgres keeps all four strengths
+  (`Update`, `NoKeyUpdate`, `Share`, `KeyShare` = `FOR UPDATE` / `FOR NO KEY
+  UPDATE` / `FOR SHARE` / `FOR KEY SHARE`); MySQL maps `NoKeyUpdate` → update
+  and `KeyShare` → share; SQLite has no row locks (a write transaction holds
+  the database). The global lock order is unchanged: IdP → user →
+  application → consent / session → tokens.
+- **Named locks** (`db::locks`) replaced Postgres advisory locks: one row per
+  name in the `locks` table (`name varchar(128)` primary key), created on
+  first use (insert, conflict ignored) and never deleted. `take` holds it
+  `FOR UPDATE` until the transaction ends (waits for a holder; creates the
+  row in that transaction); `try_take` uses `FOR UPDATE SKIP LOCKED` (skips
+  while held) and creates the row autocommitted first, so a holder's
+  uncommitted insert never makes a try wait.
+  Commit, rollback or a lost connection release it. Names: `migrations`,
+  `bootstrap`, `job:sweeper`, `job:rotation`, `job:secret-expiry`,
+  `outbox:{email,telegram,backchannel}` (try), and per tenant
+  (`db::locks::per_tenant`) `apply:<id>`, `group-nesting:<id>`,
+  `global-admins:<id>`, `idp-domains:<id>`.
+- **The migration lock** must exist before any migration: `locks` is not
+  created by a migration but by `db::migrate` itself (`CREATE TABLE IF NOT
+  EXISTS`, definition `migration::locks`, autocommitted, before the
+  migration transaction — like the migrator's own `seaql_migrations`; a
+  replica losing a concurrent create finds the table and carries on). Only
+  then does the migration transaction take the `migrations` row. A 0.3.0
+  database is refused before anything is created.
+- Subqueries reading the table their UPDATE / DELETE writes are wrapped in a
+  derived table (`db::materialized`; MySQL refuses them otherwise). JSON
+  columns (string lists, claims, parked identities) are filtered in Rust
+  after a narrower query, never with SQL JSON operators.
 
 ### Background jobs (`jobs`)
 
@@ -54,20 +93,20 @@ Implemented:
 | `config` | Env parsing + validation (`env.rs`, `Config::from_lookup` for tests); `PublicUrl` (`public_url.rs`: origin-only `PUBLIC_URL`, `tenant_origin`, `host_kind`); `SmtpConfig` (`smtp.rs`: optional `SMTP_URL` + `SMTP_FROM`, both or neither, URL redacted); `TelegramConfig` (`telegram.rs`: bot token / username / webhook secret all or none, API URL https or loopback); redacting `Debug` |
 | `error` | `AppError` → JSON `{error, error_description}`; 5xx causes logged, never leaked |
 | `app` | `AppState { db, config, migrated, tasks, detached, telegram, upstream, rate_clock }` (`telegram`: the Bot API client; `upstream`: the federation client + discovery / JWKS caches; `rate_clock`: `rate_limit::Clock`, the time source of every rate-limit window (wall clock in production, pinned in integration tests); always pass `rate_clock.now()`, never `Utc::now()`, to `rate_limit::hit`; `tasks`: `TaskTracker` of work handlers leave running after answering, awaited at shutdown; `detached`: `Semaphore` capping it at 64 in flight) and router assembly (trace + metrics layers) |
-| `db` | Pool connect; `migrate()` in one transaction holding `pg_advisory_xact_lock`; `migrate_and_reconcile()` (startup) adds `builtin_apps::reconcile_all` to it |
+| `db` | Pool connect; `migrate()` in one transaction holding the `migrations` named lock (`locks` table created first), then the CORS origin backfill; `migrate_and_reconcile()` (startup) adds `builtin_apps::reconcile_all` to it; `lock` (row-lock strengths per backend), `locks` (named locks), `materialized` |
 | `health` | `/healthz`, `/readyz` |
 | `metrics` | Global Prometheus recorder, `/metrics` router, `http_requests_total` + `http_request_duration_seconds`, `oauth_build_info`. Labels are bounded: `path` = route template (fallback → `unmatched`), `method` = standard verb or `other` |
 | `build_info` | `VERSION` (workspace version), `COMMIT` (12 hex digits or `unknown`, baked in by `build.rs` from `GIT_SHA`, else `git rev-parse`), `LONG_VERSION` for `oauth --version`; see [deploy.md](deploy.md#build-version-and-commit) |
 | `spa` | `ServeDir` + history fallback for `/` and the SPA areas; writes the `oauth-build` (`<version>+<commit>`) and `oauth-tenant` `<meta>`s, attribute-escaped, into `index.html` |
 | `serve` | `run` (process-global setup: recorder, binds, signals) → `run_with` (serve, then migrate, then ready; tested in `tests/it/serve.rs`), tracing init, graceful shutdown |
 | `keys` | Per-tenant RS256 (2048-bit) / ES256 key generation, `wrap` (AES-256-GCM seal/open, AAD = tenant id ‖ kid), public JWK with RFC 7638 thumbprint as `kid`, `active_signing_key`, `jwks` (next + active + retired-until-`expires_at`). Rotation job lands in step 3. See [Cryptography](#cryptography) |
-| `directory` | `nesting` (nested groups: `user_groups` = THE transitive group resolution, one recursive CTE; `insert_edge` = cycle + depth ≤ 8 check and insert under `lock`, the per-tenant `group-nesting:` advisory lock taken before any row lock; `edges_below` / `shortest_paths` for transitive members), `create_tenant` (DNS-label slug rules in `slug`, keys + built-in apps in one transaction; `builtin_apps::reconcile_all`), `ensure_apex_tenant` (startup: `APEX_TENANT` exists, is enabled and isn't the system tenant), `system_tenant` (`reconcile_system_slug`, at startup and bootstrap: refuses a stored system-tenant slug other than `SYSTEM_TENANT_SLUG`, or renames it with `SYSTEM_TENANT_RENAME=1` and retires the old slug), `retired_slugs` (`ensure_slug_not_retired`, `servable_tenant`), `create_user`, `find_user_by_email`, `set_password` (argon2id in `password`), `assign_directory_role`; typed `DirectoryError` |
+| `directory` | `nesting` (nested groups: `user_groups` = THE transitive group resolution, one recursive CTE; `insert_edge` = cycle + depth ≤ 8 check and insert under `lock`, the per-tenant `group-nesting:` named lock taken before any row lock; the walks are sea-query recursive CTEs (`WITH RECURSIVE`, Postgres / SQLite / MySQL 8); `edges_below` / `shortest_paths` for transitive members), `create_tenant` (DNS-label slug rules in `slug`, keys + built-in apps in one transaction; `builtin_apps::reconcile_all`), `ensure_apex_tenant` (startup: `APEX_TENANT` exists, is enabled and isn't the system tenant), `system_tenant` (`reconcile_system_slug`, at startup and bootstrap: refuses a stored system-tenant slug other than `SYSTEM_TENANT_SLUG`, or renames it with `SYSTEM_TENANT_RENAME=1` and retires the old slug), `retired_slugs` (`ensure_slug_not_retired`, `servable_tenant`), `create_user`, `find_user_by_email`, `set_password` (argon2id in `password`), `assign_directory_role`; typed `DirectoryError` |
 | `bootstrap` | `oauth bootstrap` logic + report rendering (`render` text lines, `json` for `--output json`); `provisioning` (client-credentials app + management API role + one-time secret) |
 | `provision` | `oauth apply`: `spec` (strict YAML schema + duplicate checks), one step per object kind (`users`, `groups`, `idps`, `apps` (+ `app_secrets`: `client_secret_env` registered / rotated / removed through `api::secret_register`, only `managed` secrets), `consents` = required permissions + admin consents, `access` = directory roles + app role assignments) over the management API's validation / write helpers, `group_nestings` (member groups of declared groups, after every group exists; removals before additions), `refs` (up-front check, before the first write, that the file references no user, group or app it deletes; `principals` = the users and groups `users::lock_referenced` / `groups::lock_referenced` lock `FOR KEY SHARE` before any app lock), `app_locks` (locks every existing app apply writes, deletes or only references in one id-ordered pass, before its first app write; refuses declared apps created after it), `grant_locks` (locks every consent grant apply may write in one `ORDER BY id FOR UPDATE` statement, before its first app or consent write; refuses grants created after it), `ctx` (change log = dry-run diff, audit as actor `apply`, `kept` ids for pruning, locked app / grant ids) — see [provisioning.md](provisioning.md) |
 | `headers` | `content_type_is`; app-wide `X-Frame-Options: DENY`, `CSP: frame-ancestors 'none'`, `Referrer-Policy: no-referrer` |
 | `tenancy` | `resolve_host` middleware (host → active tenant, `APEX_TENANT` on the apex or the apex redirect, else 404) and the `Tenant` extractor reading its result |
 | `secret` | Random bearer secrets (256-bit, base64url), random UUIDv4 handles, SHA-256 storage hash, constant-time compare |
-| `cors` | CORS on discovery / JWKS / userinfo / token / revoke only: `validate_origin`, `origin_of` (a redirect URI's origin), `effective_origins` (explicit ∪ a public client's redirect-URI origins), `tenant_allows`; `http` (preflight handlers, `tenant_wide` middleware, `for_client` for token / revoke) — see [CORS](#cors) |
+| `cors` | CORS on discovery / JWKS / userinfo / token / revoke only: `validate_origin`, `origin_of` (a redirect URI's origin), `effective_origins` (explicit ∪ a public client's redirect-URI origins; both from `entity::origins`), `tenant_allows` (one lookup in the `application_origins` index), `origins::reconcile_all` (startup backfill); `http` (preflight handlers, `tenant_wide` middleware, `for_client` for token / revoke) — see [CORS](#cors) |
 | `oidc` | Protocol endpoints; `params` (duplicate-rejecting form/query parsing, `AuthRequest`), `pkce`, `redirect` (matching + building), `scope` (parsing, resource resolution, `resolve_request` shared by authorize and device authorization), `mrrt` (refresh token redeemed for another consented resource), `assignment` (assignment-required checks), `client_auth`, `client_limit` (failure-only client-auth rate limit), `error` (`OAuthError`, RFC 6749 JSON + `WWW-Authenticate`, `no-store`), `device_authorization` / `device_grant` (RFC 8628); sibling `backchannel`: Back-Channel Logout (`record_client` on issuance, `queue` before sessions are deleted, `token`, `deliver::Notifier` outbox `Courier`) — [backchannel_logout.md](backchannel_logout.md) |
 | `device_flow` | Device authorization state: `user_code` (alphabet, normalising, hashing), issue (code pair, user code unique per tenant), lookup by user code, the decision (CAS on `pending`, records the approving session), poll bookkeeping (`slow_down`), the approving session's lock + liveness, denying unredeemed approvals on revocation, consumption |
 | `mail` | `Mailer` trait (`Email`, `MailError` transient/permanent) + `SmtpMailer` (lettre, rustls on AWS-LC, webpki roots, 15 s command timeout); `templates` (plain-text link messages and security notices); `outbox` (`enqueue` on the caller's transaction, body sealed, backoff schedule); `tokens` (email link tokens: issue voids the user's older ones of that purpose, atomic single-use `consume` scoped to the tenant); `links::send` (token + message + outbox row) |
@@ -137,7 +176,7 @@ source by a CHECK. Deleting a tenant cascades to everything it owns.
 | `user_totp` · `user_recovery_codes` | sealed TOTP secret + `confirmed_at`; SHA-256 code hashes + `used_at` |
 | `groups` · `group_members` · `group_nestings` | static groups; members are users (`group_members`) and groups (`group_nestings`: `member_group_id` is a member of `group_id`, composite FKs cascading both ways, CHECK not self, `managed`); acyclic and at most 8 edges deep (`directory::nesting`), membership is transitive everywhere (claims, roles, assignment); `display_name` unique per tenant case-insensitively (UNIQUE `(tenant_id, display_name_key)`, filled by the entity's `before_save`); a membership is `manual` (an admin added it) and/or kept by an IdP's group mappings (`idp_id`) — [federation.md](federation.md#group-mappings) |
 | `directory_role_assignments` | (user, role) unique; role GlobalAdmin\|ApplicationAdmin\|UserAdmin |
-| `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `pkce_required` (`false` only for confidential clients, DB CHECK), `allow_localhost_redirect` (`true` only for public clients, DB CHECK), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
+| `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32; with the redirect-URI origins indexed in `application_origins`, kept by the entity's `after_save`), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `pkce_required` (`false` only for confidential clients, DB CHECK), `allow_localhost_redirect` (`true` only for public clients, DB CHECK), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
 | `client_secrets` | SHA-256 hash, display `hint`, optional `expires_at` (`NULL` only where the tenant's `allow_non_expiring_secrets` allowed it at creation), `expiry_notified_at` (expiry warning queued); generated or caller-supplied value; many per app for rotation; `managed` = registered or adopted by `oauth apply` (`client_secret_env`) |
 | `app_scopes` · `app_roles` | delegated scopes (`admin_consent_required`) and app roles (`allowed_member_types` ⊆ {user, application}); `value` unique per app |
 | `app_required_permissions` | client app → resource app, exactly one of `scope_id` / `app_role_id` (FK’d through the resource app) |
@@ -327,7 +366,8 @@ ID token by Headlamp, Grafana) read the ID token of a client app with
 
 Only discovery, JWKS, token, revoke and userinfo answer cross-origin; an
 app's allowed origins are its `web_origins` plus (public clients) its
-redirect URIs' origins: [cors.md](cors.md).
+redirect URIs' origins, indexed in `application_origins` for the tenant-wide
+lookup: [cors.md](cors.md).
 
 ### Sessions & CSRF
 
@@ -371,7 +411,7 @@ apps / grants); app-only tokens act through their CURRENT
 per call, not taken from the token) and never touch directory roles or
 tenants; a tenant's GlobalAdmin edits its own `settings`. `/api/v1/tenants` exists only on
 the system host and is for GlobalAdmins of the system tenant (`is_system`; slug `SYSTEM_TENANT_SLUG`), who can also look up another tenant's users and reset their password / MFA there (`tenants/{slug}/users`, audited in both tenants' logs). Administrators can only be modified by GlobalAdmins;
-the last enabled GlobalAdmin can't be removed (per-tenant advisory lock
+the last enabled GlobalAdmin can't be removed (per-tenant `global-admins:` lock
 serializes the check, and role checks lock the target user row); built-in
 apps are GlobalAdmin-only and read-mostly; management-API grants, and the
 credentials / redirect URIs of apps holding them, need a GlobalAdmin.

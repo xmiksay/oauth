@@ -5,10 +5,15 @@
 use std::net::IpAddr;
 
 use anyhow::Context;
-use entity::{identity_providers, user_identities, users};
+use entity::{
+    enums::LoginStage, identity_providers, login_transactions, user_identities, users,
+    webauthn_credentials,
+};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    Statement, sea_query::Expr,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
+    sea_query::{Expr, Query},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -198,35 +203,23 @@ pub async fn methods(conn: &impl ConnectionTrait, user: &users::Model) -> anyhow
     Ok(Methods {
         password: user.password_hash.is_some(),
         passkeys: passkey::store::count(conn, user.tenant_id, user.id).await?,
-        identities: count(
-            conn,
-            r"SELECT count(*) AS n FROM user_identities i
-              JOIN identity_providers p ON p.tenant_id = i.tenant_id AND p.id = i.idp_id
-              WHERE i.tenant_id = $1 AND i.user_id = $2 AND p.enabled",
-            user.tenant_id,
-            user.id,
-        )
-        .await?,
+        identities: user_identities::Entity::find()
+            .filter(user_identities::Column::TenantId.eq(user.tenant_id))
+            .filter(user_identities::Column::UserId.eq(user.id))
+            .filter(
+                user_identities::Column::IdpId.in_subquery(
+                    Query::select()
+                        .column(identity_providers::Column::Id)
+                        .from(identity_providers::Entity)
+                        .and_where(identity_providers::Column::TenantId.eq(user.tenant_id))
+                        .and_where(identity_providers::Column::Enabled.eq(true))
+                        .to_owned(),
+                ),
+            )
+            .count(conn)
+            .await
+            .context("counting linked identities")?,
     })
-}
-
-async fn count(
-    conn: &impl ConnectionTrait,
-    sql: &str,
-    tenant_id: Uuid,
-    id: Uuid,
-) -> anyhow::Result<u64> {
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            sql,
-            [tenant_id.into(), id.into()],
-        ))
-        .await
-        .context("counting linked identities")?
-        .context("count returned no row")?;
-    let n: i64 = row.try_get("", "n").context("reading count")?;
-    Ok(u64::try_from(n).unwrap_or(0))
 }
 
 /// Identities linked through `idp`.
@@ -235,13 +228,12 @@ pub async fn linked_users(
     tenant_id: Uuid,
     idp_id: Uuid,
 ) -> anyhow::Result<u64> {
-    count(
-        conn,
-        "SELECT count(*) AS n FROM user_identities WHERE tenant_id = $1 AND idp_id = $2",
-        tenant_id,
-        idp_id,
-    )
-    .await
+    user_identities::Entity::find()
+        .filter(user_identities::Column::TenantId.eq(tenant_id))
+        .filter(user_identities::Column::IdpId.eq(idp_id))
+        .count(conn)
+        .await
+        .context("counting linked identities")
 }
 
 /// Unlinks everyone from `idp`, drops its round trips in flight and sends
@@ -260,15 +252,7 @@ pub async fn unlink_all(
     // login_transactions before federation_states: the same table order as
     // the sweeper (and as login completion), so the two never wait on each
     // other's rows the other way round.
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        r"UPDATE login_transactions SET stage = 'password', pending_identity = NULL
-          WHERE tenant_id = $1 AND stage = 'link'
-            AND pending_identity ->> 'idp_id' = $2::text",
-        [tenant_id.into(), idp_id.into()],
-    ))
-    .await
-    .context("releasing parked logins")?;
+    release_parked(conn, tenant_id, idp_id).await?;
     entity::federation_states::Entity::delete_many()
         .filter(entity::federation_states::Column::TenantId.eq(tenant_id))
         .filter(entity::federation_states::Column::IdpId.eq(idp_id))
@@ -292,27 +276,100 @@ pub async fn users_only_via(
     tenant_id: Uuid,
     idp_id: Uuid,
 ) -> anyhow::Result<u64> {
-    count(
-        conn,
-        r"SELECT count(*) AS n
-          FROM user_identities i
-          JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.user_id
-          WHERE i.tenant_id = $1 AND i.idp_id = $2 AND u.password_hash IS NULL
-            AND NOT EXISTS (SELECT 1 FROM webauthn_credentials w
-                            WHERE w.tenant_id = u.tenant_id AND w.user_id = u.id)
-            AND NOT EXISTS (SELECT 1 FROM user_identities o
-                            JOIN identity_providers op
-                              ON op.tenant_id = o.tenant_id AND op.id = o.idp_id
-                            WHERE o.tenant_id = i.tenant_id AND o.user_id = i.user_id
-                              AND o.idp_id <> i.idp_id AND op.enabled)",
-        tenant_id,
-        idp_id,
-    )
-    .await
+    use user_identities::Column;
+    let without_password = Query::select()
+        .column(users::Column::Id)
+        .from(users::Entity)
+        .and_where(users::Column::TenantId.eq(tenant_id))
+        .and_where(users::Column::PasswordHash.is_null())
+        .to_owned();
+    let with_passkey = Query::select()
+        .column(webauthn_credentials::Column::UserId)
+        .from(webauthn_credentials::Entity)
+        .and_where(webauthn_credentials::Column::TenantId.eq(tenant_id))
+        .to_owned();
+    let enabled_idps = Query::select()
+        .column(identity_providers::Column::Id)
+        .from(identity_providers::Entity)
+        .and_where(identity_providers::Column::TenantId.eq(tenant_id))
+        .and_where(identity_providers::Column::Enabled.eq(true))
+        .to_owned();
+    let via_other_idp = Query::select()
+        .column(Column::UserId)
+        .from(user_identities::Entity)
+        .and_where(Column::TenantId.eq(tenant_id))
+        .and_where(Column::IdpId.ne(idp_id))
+        .and_where(Column::IdpId.in_subquery(enabled_idps))
+        .to_owned();
+    user_identities::Entity::find()
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::IdpId.eq(idp_id))
+        .filter(Column::UserId.in_subquery(without_password))
+        .filter(Column::UserId.not_in_subquery(with_passkey))
+        .filter(Column::UserId.not_in_subquery(via_other_idp))
+        .count(conn)
+        .await
+        .context("counting users only signing in through the IdP")
+}
+
+/// Sends logins parked at stage `link` on `idp_id` back to `password`
+/// (JSON matched here; the caller holds the IdP `FOR UPDATE`).
+async fn release_parked(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    idp_id: Uuid,
+) -> anyhow::Result<()> {
+    use login_transactions::Column;
+    let parked: Vec<(Uuid, Option<serde_json::Value>)> = login_transactions::Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::PendingIdentity)
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::Stage.eq(LoginStage::Link))
+        .into_tuple()
+        .all(conn)
+        .await
+        .context("finding parked logins")?;
+    let ids: Vec<Uuid> = parked
+        .into_iter()
+        .filter(|(_, pending)| parked_on(pending.as_ref(), idp_id))
+        .map(|(id, _)| id)
+        .collect();
+    login_transactions::Entity::update_many()
+        .col_expr(Column::Stage, Expr::val(LoginStage::Password))
+        .col_expr(
+            Column::PendingIdentity,
+            Expr::val(None::<serde_json::Value>),
+        )
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::Stage.eq(LoginStage::Link))
+        .filter(Column::Id.is_in(ids))
+        .exec(conn)
+        .await
+        .context("releasing parked logins")?;
+    Ok(())
+}
+
+/// Whether a parked identity (`authn::federation_pending`) names `idp_id`.
+fn parked_on(pending: Option<&serde_json::Value>, idp_id: Uuid) -> bool {
+    pending
+        .and_then(|p| p.get("idp_id"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|id| id == idp_id.to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn logins_are_parked_on_the_named_idp() {
+        let idp = Uuid::now_v7();
+        let on = serde_json::json!({ "idp_id": idp.to_string(), "subject": "s" });
+        assert!(parked_on(Some(&on), idp));
+        assert!(!parked_on(Some(&on), Uuid::now_v7()));
+        assert!(!parked_on(Some(&serde_json::json!({})), idp));
+        assert!(!parked_on(None, idp));
+    }
+
     use super::*;
 
     fn m(password: bool, passkeys: u64, identities: u64) -> Methods {

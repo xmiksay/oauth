@@ -7,7 +7,7 @@ use anyhow::Context;
 use entity::users;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, sea_query::LockType,
+    QueryOrder,
 };
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -18,6 +18,7 @@ use super::{
     refs,
     spec::UserSpec,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     api::guard::{ensure_not_last_global_admin, lock_user},
     audit::{EventType, Target},
@@ -194,7 +195,7 @@ pub async fn lock_referenced(
         .filter(users::Column::TenantId.eq(cx.tenant_id))
         .filter(users::Column::EmailKey.is_in(keys))
         .order_by_asc(users::Column::Id)
-        .lock(LockType::KeyShare)
+        .lock_rows(conn.get_database_backend(), RowLock::KeyShare)
         .all(conn)
         .await
         .context("locking referenced users")?;

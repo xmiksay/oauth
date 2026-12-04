@@ -135,7 +135,7 @@ spec:
             periodSeconds: 10
             failureThreshold: 3
           # The listener opens before migrations run; a replica waiting on the
-          # migration advisory lock passes liveness and fails readiness (503)
+          # migration lock passes liveness and fails readiness (503)
           # until migrations commit, so no startupProbe is needed.
           readinessProbe:
             httpGet:

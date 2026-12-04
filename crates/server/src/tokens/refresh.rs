@@ -6,14 +6,17 @@
 
 use anyhow::Context;
 use chrono::{DateTime, FixedOffset};
-use entity::{StringList, opaque_access_tokens, refresh_tokens};
+use entity::{opaque_access_tokens, refresh_tokens};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
-    Statement,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement},
 };
 use uuid::Uuid;
 
-use crate::{secret, tokens::opaque};
+use crate::{db, secret, tokens::opaque};
+
+pub use super::scope_revoke::revoke_by_scope;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum State {
@@ -91,27 +94,36 @@ pub async fn find(
         .context("looking up refresh token")
 }
 
-/// Atomically marks `id` rotated. `false` = somebody else rotated or
-/// revoked it first, or its family is (being) revoked — treat as reuse.
+/// Atomically marks `id` (of `family_id`) rotated. `false` = somebody else
+/// rotated or revoked it first, or its family is (being) revoked — treat as
+/// reuse.
 ///
 /// The family check closes a race with [`revoke_family`]: without it a
 /// rotation could commit a new token that a concurrent revocation's
 /// snapshot never saw.
-pub async fn mark_rotated(conn: &impl ConnectionTrait, id: Uuid) -> anyhow::Result<bool> {
-    let result = conn
-        .execute_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            r"UPDATE refresh_tokens t SET rotated_at = now()
-              WHERE t.id = $1 AND t.rotated_at IS NULL AND t.revoked_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM refresh_tokens f
-                                WHERE f.family_id = t.family_id AND f.revoked_at IS NOT NULL)",
-            [id.into()],
-        ))
+pub async fn mark_rotated(
+    conn: &impl ConnectionTrait,
+    id: Uuid,
+    family_id: Uuid,
+) -> anyhow::Result<bool> {
+    use refresh_tokens::Column;
+    let revoked_in_family = Query::select()
+        .column(Column::Id)
+        .from(refresh_tokens::Entity)
+        .and_where(Column::FamilyId.eq(family_id))
+        .and_where(Column::RevokedAt.is_not_null())
+        .to_owned();
+    let result = refresh_tokens::Entity::update_many()
+        .col_expr(Column::RotatedAt, Expr::current_timestamp())
+        .filter(Column::Id.eq(id))
+        .filter(Column::RotatedAt.is_null())
+        .filter(Column::RevokedAt.is_null())
+        .filter(Expr::exists(db::materialized(revoked_in_family)).not())
+        .exec(conn)
         .await
         .context("rotating refresh token")?;
-    Ok(result.rows_affected() == 1)
+    Ok(result.rows_affected == 1)
 }
-
 /// True if any token of the family was revoked: the whole grant is dead.
 pub async fn family_revoked(conn: &impl ConnectionTrait, family_id: Uuid) -> anyhow::Result<bool> {
     let revoked = refresh_tokens::Entity::find()
@@ -129,25 +141,23 @@ pub async fn family_revoked(conn: &impl ConnectionTrait, family_id: Uuid) -> any
 /// introspection treats such a family as inactive.
 const MAX_REVOKE_PASSES: usize = 4;
 
-/// Runs a revoking UPDATE until it changes nothing. A rotation in flight
-/// holds the lock on the token it rotates (always an unrevoked one, so the
-/// first pass waits for it); once it commits, its new token is visible to
-/// the next pass's fresh snapshot.
+/// Revokes the refresh tokens `matching` names, re-running the UPDATE until
+/// it changes nothing. A rotation in flight holds the lock on the token it
+/// rotates (always an unrevoked one, so the first pass waits for it); once
+/// it commits, its new token is visible to the next pass's fresh snapshot.
 async fn revoke_until_stable(
     conn: &impl ConnectionTrait,
-    sql: &str,
-    values: &[sea_orm::Value],
+    matching: Condition,
 ) -> anyhow::Result<()> {
     for _ in 0..MAX_REVOKE_PASSES {
-        let result = conn
-            .execute_raw(Statement::from_sql_and_values(
-                conn.get_database_backend(),
-                sql,
-                values.to_vec(),
-            ))
+        let result = refresh_tokens::Entity::update_many()
+            .col_expr(refresh_tokens::Column::RevokedAt, Expr::current_timestamp())
+            .filter(refresh_tokens::Column::RevokedAt.is_null())
+            .filter(matching.clone())
+            .exec(conn)
             .await
             .context("revoking refresh tokens")?;
-        if result.rows_affected() == 0 {
+        if result.rows_affected == 0 {
             return Ok(());
         }
     }
@@ -155,33 +165,36 @@ async fn revoke_until_stable(
     Ok(())
 }
 
-/// Revokes every family `families_sql` (a `SELECT family_id …` over
-/// `values`) names, and the opaque access tokens minted from them.
+/// `SELECT family_id FROM refresh_tokens WHERE matching`.
+fn families(matching: Condition) -> SelectStatement {
+    Query::select()
+        .column(refresh_tokens::Column::FamilyId)
+        .from(refresh_tokens::Entity)
+        .cond_where(matching)
+        .to_owned()
+}
+
+/// Revokes every family with a token `matching` names, and the opaque
+/// access tokens minted from them. The subquery reads the table the UPDATE
+/// writes, so it is [`db::materialized`].
 async fn revoke_families_where(
     conn: &impl ConnectionTrait,
-    families_sql: &str,
-    values: &[sea_orm::Value],
+    matching: Condition,
 ) -> anyhow::Result<()> {
     revoke_until_stable(
         conn,
-        &format!(
-            "UPDATE refresh_tokens SET revoked_at = now() \
-             WHERE revoked_at IS NULL AND family_id IN ({families_sql})"
+        Condition::all().add(
+            refresh_tokens::Column::FamilyId
+                .in_subquery(db::materialized(families(matching.clone()))),
         ),
-        values,
     )
     .await?;
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        format!(
-            "UPDATE opaque_access_tokens SET revoked_at = now() \
-             WHERE revoked_at IS NULL AND family_id IN ({families_sql})"
-        ),
-        values.to_vec(),
-    ))
+    opaque::revoke_where(
+        conn,
+        opaque_access_tokens::Column::FamilyId.in_subquery(families(matching)),
+    )
     .await
-    .context("revoking opaque tokens of revoked families")?;
-    Ok(())
+    .context("revoking opaque tokens of revoked families")
 }
 
 /// A withdrawn consent grant: revokes what `client` obtained for
@@ -195,77 +208,22 @@ pub async fn revoke_grant(
     resource_app_id: Uuid,
     user_id: Option<Uuid>,
 ) -> anyhow::Result<()> {
-    const MATCH: &str = "tenant_id = $1 AND application_id = $2 \
-        AND resource_application_id = $3 AND ($4::uuid IS NULL OR user_id = $4)";
-    let values = [
-        tenant_id.into(),
-        client_app_id.into(),
-        resource_app_id.into(),
-        user_id.into(),
-    ];
-    revoke_families_where(
-        conn,
-        &format!("SELECT family_id FROM refresh_tokens WHERE {MATCH}"),
-        &values,
-    )
-    .await?;
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        format!("UPDATE opaque_access_tokens SET revoked_at = now() WHERE revoked_at IS NULL AND {MATCH}"),
-        values.to_vec(),
-    ))
-    .await
-    .context("revoking opaque tokens of a withdrawn grant")?;
-    Ok(())
-}
-
-/// A deleted scope: every family of `resource_app_id` whose grant holds
-/// `value`, their opaque access tokens, and every other opaque access token
-/// for the resource carrying `value` (minted through a multi-resource
-/// refresh, so it belongs to a family of another resource).
-pub async fn revoke_by_scope(
-    conn: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    resource_app_id: Uuid,
-    value: &str,
-) -> anyhow::Result<()> {
-    // The scope lists are JSON: the resource's families are matched here.
-    let tokens: Vec<(Uuid, StringList)> = refresh_tokens::Entity::find()
-        .select_only()
-        .column(refresh_tokens::Column::FamilyId)
-        .column(refresh_tokens::Column::Scopes)
-        .filter(refresh_tokens::Column::TenantId.eq(tenant_id))
-        .filter(refresh_tokens::Column::ResourceApplicationId.eq(resource_app_id))
-        .into_tuple()
-        .all(conn)
+    use opaque_access_tokens::Column as O;
+    use refresh_tokens::Column as R;
+    let refresh = Condition::all()
+        .add(R::TenantId.eq(tenant_id))
+        .add(R::ApplicationId.eq(client_app_id))
+        .add(R::ResourceApplicationId.eq(resource_app_id))
+        .add_option(user_id.map(|u| R::UserId.eq(u)));
+    revoke_families_where(conn, refresh).await?;
+    let opaque = Condition::all()
+        .add(O::TenantId.eq(tenant_id))
+        .add(O::ApplicationId.eq(client_app_id))
+        .add(O::ResourceApplicationId.eq(resource_app_id))
+        .add_option(user_id.map(|u| O::UserId.eq(u)));
+    opaque::revoke_where(conn, opaque)
         .await
-        .context("loading the resource's refresh tokens")?;
-    for family_id in families_holding(&tokens, value) {
-        revoke_family(conn, family_id).await?;
-    }
-    let values = [tenant_id.into(), resource_app_id.into(), value.into()];
-    // `scp` is the space-separated delegated scope claim.
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        "UPDATE opaque_access_tokens SET revoked_at = now() \
-         WHERE revoked_at IS NULL AND tenant_id = $1 AND resource_application_id = $2 \
-           AND $3 = ANY(string_to_array(claims->>'scp', ' '))",
-        values.to_vec(),
-    ))
-    .await
-    .context("revoking opaque tokens of a deleted scope")?;
-    Ok(())
-}
-
-/// The distinct families (in first-seen order) of the tokens holding `value`.
-fn families_holding(tokens: &[(Uuid, StringList)], value: &str) -> Vec<Uuid> {
-    let mut out: Vec<Uuid> = Vec::new();
-    for (family, scopes) in tokens {
-        if scopes.iter().any(|s| s == value) && !out.contains(family) {
-            out.push(*family);
-        }
-    }
-    out
+        .context("revoking opaque tokens of a withdrawn grant")
 }
 
 /// A signed-out device: the refresh families started in `session_id` and
@@ -277,8 +235,9 @@ pub async fn revoke_by_session(
 ) -> anyhow::Result<()> {
     revoke_families_where(
         conn,
-        "SELECT family_id FROM refresh_tokens WHERE tenant_id = $1 AND session_id = $2",
-        &[tenant_id.into(), session_id.into()],
+        Condition::all()
+            .add(refresh_tokens::Column::TenantId.eq(tenant_id))
+            .add(refresh_tokens::Column::SessionId.eq(session_id)),
     )
     .await
 }
@@ -288,9 +247,7 @@ pub async fn revoke_by_session(
 pub async fn revoke_family(conn: &impl ConnectionTrait, family_id: Uuid) -> anyhow::Result<()> {
     revoke_until_stable(
         conn,
-        "UPDATE refresh_tokens SET revoked_at = now() \
-         WHERE family_id = $1 AND revoked_at IS NULL",
-        &[family_id.into()],
+        Condition::all().add(refresh_tokens::Column::FamilyId.eq(family_id)),
     )
     .await?;
     opaque::revoke_where(conn, opaque_access_tokens::Column::FamilyId.eq(family_id)).await
@@ -300,33 +257,28 @@ pub async fn revoke_family(conn: &impl ConnectionTrait, family_id: Uuid) -> anyh
 /// refresh family started by it and every opaque token from the code or
 /// those families.
 pub async fn revoke_by_code(conn: &impl ConnectionTrait, code_id: Uuid) -> anyhow::Result<()> {
-    const FAMILIES: &str = "SELECT family_id FROM refresh_tokens WHERE authorization_code_id = $1";
+    let from_code =
+        || Condition::all().add(refresh_tokens::Column::AuthorizationCodeId.eq(code_id));
     revoke_until_stable(
         conn,
-        &format!(
-            "UPDATE refresh_tokens SET revoked_at = now() \
-             WHERE revoked_at IS NULL AND family_id IN ({FAMILIES})"
+        Condition::all().add(
+            refresh_tokens::Column::FamilyId.in_subquery(db::materialized(families(from_code()))),
         ),
-        &[code_id.into()],
     )
     .await?;
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        format!(
-            "UPDATE opaque_access_tokens SET revoked_at = now() \
-             WHERE revoked_at IS NULL \
-               AND (authorization_code_id = $1 OR family_id IN ({FAMILIES}))"
-        ),
-        [code_id.into()],
-    ))
+    opaque::revoke_where(
+        conn,
+        Condition::any()
+            .add(opaque_access_tokens::Column::AuthorizationCodeId.eq(code_id))
+            .add(opaque_access_tokens::Column::FamilyId.in_subquery(families(from_code()))),
+    )
     .await
-    .context("revoking opaque tokens of a replayed code")?;
-    Ok(())
+    .context("revoking opaque tokens of a replayed code")
 }
-
 #[cfg(test)]
 mod tests {
     use chrono::Duration;
+    use entity::StringList;
 
     use super::*;
 
@@ -365,19 +317,5 @@ mod tests {
         assert_eq!(state(&r, now + Duration::hours(2)), State::Reused);
         r.revoked_at = Some(now);
         assert_eq!(state(&r, now), State::Revoked);
-    }
-
-    #[test]
-    fn families_holding_matches_exact_values_once() {
-        let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-        let list = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<StringList>();
-        let tokens = [
-            (a, list(&["read", "write"])),
-            (b, list(&["reader"])),
-            (a, list(&["read"])),
-            (c, list(&["openid", "read"])),
-        ];
-        assert_eq!(families_holding(&tokens, "read"), vec![a, c]);
-        assert!(families_holding(&tokens, "admin").is_empty());
     }
 }

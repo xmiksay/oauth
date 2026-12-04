@@ -7,21 +7,8 @@ use axum::{
 
 use super::error::ErrorCode;
 
-const IP_LOOPBACK: &[&str] = &["127.0.0.1", "[::1]"];
-const WITH_LOCALHOST: &[&str] = &["127.0.0.1", "[::1]", "localhost"];
-
-/// The hosts a plain-`http` redirect URI may name: their port is ignored at
-/// the authorization request (RFC 8252 §7.3) and they are valid web origins
-/// (`cors`). The IP literals always; `localhost` only for an app with
-/// `allow_localhost_redirect` (RFC 8252 §8.3: it may resolve off-host).
-/// The one source of the loopback rule for redirect URIs and CORS.
-pub fn loopback_hosts(allow_localhost: bool) -> &'static [&'static str] {
-    if allow_localhost {
-        WITH_LOCALHOST
-    } else {
-        IP_LOOPBACK
-    }
-}
+/// The loopback rule for redirect URIs and CORS (`entity::origins`).
+pub use entity::origins::loopback_hosts;
 
 /// The loopback host `rest` (a URI after `http://`) starts with, if the
 /// host ends there: `127.0.0.1.evil.example`, `localhost.`,

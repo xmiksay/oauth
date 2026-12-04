@@ -77,10 +77,8 @@ async fn upsert(
         let mut row = new_row(cx.tenant_id, &spec.client_id, client_type);
         apply_body(&mut row, &body, &spec.client_id, client_type, loopback)?;
         row.managed = Set(true);
-        let app = applications::Entity::insert(row)
-            .exec_with_returning(conn)
-            .await
-            .map_err(map_write_error)?;
+        // `ActiveModel::insert`: its `after_save` fills the CORS origin index.
+        let app = row.insert(conn).await.map_err(map_write_error)?;
         cx.kept.insert(app.id);
         let line = format!("+ application {}", app.client_id);
         let details = json!({ "client_id": app.client_id });

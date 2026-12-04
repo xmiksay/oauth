@@ -7,8 +7,10 @@ use axum::{
 };
 use entity::{group_members, groups, users};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
-    QueryFilter, Statement, TransactionTrait,
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait, TryInsertResult,
+    sea_query::{Expr, ExprTrait},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -286,6 +288,11 @@ pub async fn add_member(
 
 /// Adds `user_id` as a manual member (also over a mapped-only membership);
 /// false when it already was one. `managed`: added by `oauth apply`.
+///
+/// Promote a mapped-only row, else insert (ignoring a conflict): no upsert
+/// with a conditional update, which not every backend has. A conflict means
+/// a row appeared meanwhile (a sign-in mapping it): the second round
+/// promotes it, or finds it manual.
 pub(crate) async fn insert_member(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -293,23 +300,37 @@ pub(crate) async fn insert_member(
     user_id: Uuid,
     managed: bool,
 ) -> AppResult<bool> {
-    let added = conn
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r"INSERT INTO group_members (tenant_id, group_id, user_id, managed)
-              VALUES ($1, $2, $3, $4)
-              ON CONFLICT (group_id, user_id) DO UPDATE SET manual = true,
-                  managed = group_members.managed OR EXCLUDED.managed
-              WHERE NOT group_members.manual",
-            [
-                tenant_id.into(),
-                group_id.into(),
-                user_id.into(),
-                managed.into(),
-            ],
-        ))
+    use group_members::Column;
+    for _ in 0..2 {
+        let promoted = group_members::Entity::update_many()
+            .col_expr(Column::Manual, Expr::val(true))
+            .col_expr(Column::Managed, Expr::col(Column::Managed).or(managed))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::GroupId.eq(group_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::Manual.eq(false))
+            .exec(conn)
+            .await?;
+        if promoted.rows_affected > 0 {
+            return Ok(true);
+        }
+        let inserted = group_members::Entity::insert(group_members::ActiveModel {
+            tenant_id: Set(tenant_id),
+            group_id: Set(group_id),
+            user_id: Set(user_id),
+            managed: Set(managed),
+            manual: Set(true),
+            idp_id: Set(None),
+            ..Default::default()
+        })
+        .on_conflict_do_nothing_on([Column::GroupId, Column::UserId])
+        .exec_without_returning(conn)
         .await?;
-    Ok(added.rows_affected() > 0)
+        if matches!(inserted, TryInsertResult::Inserted(n) if n > 0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub async fn remove_member(

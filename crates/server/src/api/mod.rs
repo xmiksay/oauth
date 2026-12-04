@@ -51,7 +51,10 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use chrono::{DateTime, FixedOffset, SecondsFormat};
-use sea_orm::{ActiveValue, ColumnTrait, sea_query::Condition};
+use sea_orm::{
+    ActiveValue, ColumnTrait,
+    sea_query::{Condition, Expr, ExprTrait, Func, LikeExpr},
+};
 
 use crate::{
     app::AppState,
@@ -306,7 +309,9 @@ pub fn ts(at: &DateTime<FixedOffset>) -> String {
     at.to_utc().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// Case-insensitive substring match of `search` on any of `columns`.
+/// Case-insensitive substring match of `search` on any of `columns`:
+/// `LOWER(col) LIKE '%<folded search>%' ESCAPE '\'` (no `ILIKE` outside
+/// Postgres; the search is folded like the stored keys, `entity::fold`).
 /// `None` when no (or an empty) search was given.
 pub fn search<C: ColumnTrait>(search: Option<&str>, columns: &[C]) -> AppResult<Option<Condition>> {
     let Some(text) = search.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -317,9 +322,9 @@ pub fn search<C: ColumnTrait>(search: Option<&str>, columns: &[C]) -> AppResult<
             "search must be at most 256 characters without control characters".into(),
         ));
     }
-    let pattern = format!("%{}%", escape_like(text));
+    let pattern = format!("%{}%", escape_like(&entity::fold::key(text)));
     Ok(Some(columns.iter().fold(Condition::any(), |cond, col| {
-        cond.add(col.ilike(pattern.as_str()))
+        cond.add(Func::lower(Expr::col(*col)).like(LikeExpr::new(pattern.as_str()).escape('\\')))
     })))
 }
 

@@ -15,7 +15,7 @@ use chrono::Duration;
 use entity::{applications, client_secrets, enums::ClientType, tenants};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
+    QueryOrder, TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +33,7 @@ use super::{
     secret_value, ts,
     validate::opt_description,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     app::AppState,
     audit::{EventType, Target},
@@ -69,7 +70,7 @@ pub(crate) async fn non_expiring_allowed<C: ConnectionTrait>(
     tenant_id: Uuid,
 ) -> AppResult<bool> {
     tenants::Entity::find_by_id(tenant_id)
-        .lock_shared()
+        .lock_rows(conn.get_database_backend(), RowLock::Share)
         .one(conn)
         .await?
         .map(|t| t.allow_non_expiring_secrets)

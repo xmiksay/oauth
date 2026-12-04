@@ -1,7 +1,8 @@
 //! The 0.3.0 → 0.4.0 upgrade: `docs/upgrade/0.4.0-postgres.sql` turns a
 //! 0.3.0 database (`fixtures/schema-0.3.0.sql`: v0.3.0's schema, its 27
 //! `seaql_migrations` rows and representative data) into exactly the
-//! schema the baseline migration creates, keeping the data; an unconverted
+//! schema the baseline migration creates, keeping the data (the migrations
+//! after the baseline then run normally); an unconverted
 //! database is refused at startup. Raw SQL here only loads the fixture /
 //! script and reads the catalogs.
 
@@ -10,12 +11,15 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use entity::{
-    applications, consent_grants, device_authorizations, groups, identity_providers, sessions,
-    signing_keys, tenants, users, webauthn_credentials,
+    application_origins, applications, consent_grants, device_authorizations, groups,
+    identity_providers, sessions, signing_keys, tenants, users, webauthn_credentials,
 };
 use migration::{BASELINE, Migrator, MigratorTrait};
-use oauth_server::db;
-use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, QueryOrder, Statement};
+use oauth_server::{cors, db};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    Statement,
+};
 use uuid::Uuid;
 
 const FIXTURE: &str = include_str!("fixtures/schema-0.3.0.sql");
@@ -98,7 +102,8 @@ async fn the_conversion_script_yields_the_baseline_schema_and_keeps_the_data() {
     run_file(&old.url, FIXTURE).await.unwrap();
     run_file(&old.url, CONVERT).await.unwrap();
     let converted = db::connect(&old.url).await.unwrap();
-    // The baseline is recorded as applied: migrating is a no-op.
+    // The baseline is recorded as applied: migrating applies only the
+    // migrations after it (and fills the CORS origin index).
     assert_eq!(versions(&converted).await, [BASELINE]);
     db::migrate(&converted).await.unwrap();
     db::ensure_migrated(&converted).await.unwrap();
@@ -108,7 +113,11 @@ async fn the_conversion_script_yields_the_baseline_schema_and_keeps_the_data() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(versions(&converted).await, [BASELINE]);
+    let all: Vec<String> = Migrator::migrations()
+        .iter()
+        .map(|m| m.name().to_owned())
+        .collect();
+    assert_eq!(versions(&converted).await, all);
 
     let fresh = common::start_postgres().await;
     let baseline = db::connect(&fresh.url).await.unwrap();
@@ -155,6 +164,24 @@ async fn assert_data(conn: &DatabaseConnection) {
         .unwrap()
         .unwrap();
     assert!(api.redirect_uris.is_empty() && api.web_origins.is_empty());
+    // The origin index was backfilled from the converted apps.
+    for app in [&web, &api] {
+        let indexed: BTreeSet<String> = application_origins::Entity::find()
+            .filter(application_origins::Column::ApplicationId.eq(app.id))
+            .all(conn)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.origin)
+            .collect();
+        let derived: BTreeSet<String> = cors::effective_origins(app).into_iter().collect();
+        assert_eq!(indexed, derived, "{}", app.client_id);
+    }
+    assert!(
+        cors::tenant_allows(conn, web.tenant_id, "https://other.example:8443")
+            .await
+            .unwrap()
+    );
 
     let idps = identity_providers::Entity::find()
         .order_by_asc(identity_providers::Column::Id)

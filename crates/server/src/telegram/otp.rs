@@ -4,7 +4,12 @@
 
 use anyhow::Context;
 use chrono::Duration;
-use sea_orm::{ConnectionTrait, Statement};
+use entity::telegram_otps;
+use sea_orm::{
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    sea_query::{Condition, Expr, ExprTrait, OnConflict},
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -51,22 +56,24 @@ pub async fn store(
     code: &str,
 ) -> anyhow::Result<()> {
     let expires_at = chrono::Utc::now().fixed_offset() + Duration::minutes(OTP_TTL_MINUTES);
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        r"INSERT INTO telegram_otps (id, tenant_id, tx_id, user_id, code_hash, expires_at)
-              VALUES ($1, $2, $3, $4, $5, $6)
-              ON CONFLICT (tenant_id, tx_id) DO UPDATE SET
-                  user_id = EXCLUDED.user_id, code_hash = EXCLUDED.code_hash, attempts = 0,
-                  sent_at = now(), expires_at = EXCLUDED.expires_at",
-        [
-            Uuid::now_v7().into(),
-            tenant_id.into(),
-            tx_id.into(),
-            user_id.into(),
-            code_hash(tx_id, code).into(),
-            expires_at.into(),
-        ],
-    ))
+    use telegram_otps::Column;
+    telegram_otps::Entity::insert(telegram_otps::ActiveModel {
+        id: Set(Uuid::now_v7()),
+        tenant_id: Set(tenant_id),
+        tx_id: Set(tx_id),
+        user_id: Set(user_id),
+        code_hash: Set(code_hash(tx_id, code)),
+        expires_at: Set(expires_at),
+        ..Default::default()
+    })
+    .on_conflict(
+        OnConflict::columns([Column::TenantId, Column::TxId])
+            .update_columns([Column::UserId, Column::CodeHash, Column::ExpiresAt])
+            .value(Column::Attempts, 0)
+            .value(Column::SentAt, Expr::current_timestamp())
+            .to_owned(),
+    )
+    .exec_without_returning(conn)
     .await
     .context("storing Telegram sign-in code")?;
     Ok(())
@@ -82,42 +89,49 @@ pub async fn verify(
     user_id: Uuid,
     candidate: &str,
 ) -> anyhow::Result<bool> {
-    let backend = conn.get_database_backend();
-    let live = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            backend,
-            r"UPDATE telegram_otps SET attempts = attempts + 1
-              WHERE tenant_id = $1 AND tx_id = $2 AND user_id = $3
-                AND attempts < $4 AND expires_at > now()
-              RETURNING id, code_hash",
-            [
-                tenant_id.into(),
-                tx_id.into(),
-                user_id.into(),
-                MAX_ATTEMPTS.into(),
-            ],
-        ))
+    use telegram_otps::Column;
+    let live = || {
+        Condition::all()
+            .add(Column::Attempts.lt(MAX_ATTEMPTS))
+            .add(Expr::col(Column::ExpiresAt).gt(Expr::current_timestamp()))
+    };
+    let Some(code) = telegram_otps::Entity::find()
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::TxId.eq(tx_id))
+        .filter(Column::UserId.eq(user_id))
+        .filter(live())
+        .one(conn)
         .await
-        .context("counting Telegram code attempt")?;
-    let Some(live) = live else {
+        .context("looking up Telegram sign-in code")?
+    else {
         return Ok(false);
     };
-    let id: Uuid = live.try_get("", "id").context("reading code id")?;
-    let stored: Vec<u8> = live.try_get("", "code_hash").context("reading code hash")?;
+    // The guess is spent by a conditional UPDATE of exactly that code (same
+    // hash, still live, under the limit): of concurrent guesses only as many
+    // as the limit allows get through, and a code replaced meanwhile fails.
+    let spent = telegram_otps::Entity::update_many()
+        .col_expr(Column::Attempts, Expr::col(Column::Attempts).add(1))
+        .filter(Column::Id.eq(code.id))
+        .filter(Column::CodeHash.eq(code.code_hash.clone()))
+        .filter(live())
+        .exec(conn)
+        .await
+        .context("counting Telegram code attempt")?;
+    if spent.rows_affected != 1 {
+        return Ok(false);
+    }
     let presented = code_hash(tx_id, &normalize(candidate));
-    if !secret::ct_eq(&presented, &stored) {
+    if !secret::ct_eq(&presented, &code.code_hash) {
         return Ok(false);
     }
     // Fenced on the hash: a code replaced (or used) in the meantime fails.
-    let used = conn
-        .execute_raw(Statement::from_sql_and_values(
-            backend,
-            "DELETE FROM telegram_otps WHERE id = $1 AND code_hash = $2",
-            [id.into(), stored.into()],
-        ))
+    let used = telegram_otps::Entity::delete_many()
+        .filter(Column::Id.eq(code.id))
+        .filter(Column::CodeHash.eq(code.code_hash))
+        .exec(conn)
         .await
         .context("consuming Telegram sign-in code")?;
-    Ok(used.rows_affected() == 1)
+    Ok(used.rows_affected == 1)
 }
 
 /// The message carrying a code.

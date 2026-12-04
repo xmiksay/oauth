@@ -26,7 +26,7 @@ pub mod spec;
 mod users;
 
 use anyhow::Context;
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
+use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use crate::{config::Config, db, directory};
 pub use spec::{Spec, parse};
@@ -84,13 +84,9 @@ pub async fn run(
         })?;
     // Concurrent applies of one tenant would each see the other's rows as
     // undeclared.
-    txn.execute_raw(Statement::from_sql_and_values(
-        txn.get_database_backend(),
-        "SELECT pg_advisory_xact_lock(hashtextextended('apply:' || $1::text, 0))",
-        [tenant.id.into()],
-    ))
-    .await
-    .context("acquiring apply lock")?;
+    db::locks::take(&txn, &db::locks::per_tenant("apply", tenant.id))
+        .await
+        .context("acquiring apply lock")?;
     // The tenant's group nesting lock (`directory::nesting`) comes before
     // any row lock, as in the management API's nesting writes: nothing
     // waits for it while holding a row, so it can't deadlock.

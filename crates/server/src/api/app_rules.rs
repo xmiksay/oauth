@@ -5,14 +5,15 @@
 use anyhow::Context;
 use entity::{applications, enums::ClientType};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Select, Statement,
-    sea_query::LockType,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Select,
+    sea_query::{Query, SelectStatement},
 };
 use uuid::Uuid;
 
 use super::Caller;
 use crate::{
     authz::{Access, Area},
+    db::lock::{LockRows, RowLock},
     error::{AppError, AppResult},
 };
 
@@ -88,16 +89,16 @@ pub async fn lock_app(
     tenant_id: Uuid,
     id: Uuid,
 ) -> AppResult<applications::Model> {
-    locked(tenant_id, id)
+    locked(conn.get_database_backend(), tenant_id, id)
         .one(conn)
         .await?
         .ok_or(AppError::NotFound)
 }
 
-fn locked(tenant_id: Uuid, id: Uuid) -> Select<applications::Entity> {
+fn locked(backend: DbBackend, tenant_id: Uuid, id: Uuid) -> Select<applications::Entity> {
     applications::Entity::find_by_id(id)
         .filter(applications::Column::TenantId.eq(tenant_id))
-        .lock(LockType::NoKeyUpdate)
+        .lock_rows(backend, RowLock::NoKeyUpdate)
 }
 
 /// Built-in registrations are provisioned by the server; their secrets,
@@ -139,25 +140,22 @@ pub async fn ensure_may_manage_credentials(
     if caller.principal.is_global_admin() {
         return Ok(());
     }
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            r"SELECT EXISTS (
-                  SELECT 1 FROM app_role_assignments a
-                  JOIN applications r ON r.id = a.resource_application_id
-                  WHERE a.tenant_id = $1 AND a.client_application_id = $2 AND r.builtin
-              ) OR EXISTS (
-                  SELECT 1 FROM consent_grants g
-                  JOIN applications r ON r.id = g.resource_application_id
-                  WHERE g.tenant_id = $1 AND g.client_application_id = $2 AND r.builtin
-              ) AS privileged",
-            [app.tenant_id.into(), app.id.into()],
-        ))
+    use entity::{app_role_assignments as ara, consent_grants as cg};
+    let role = ara::Entity::find()
+        .filter(ara::Column::TenantId.eq(app.tenant_id))
+        .filter(ara::Column::ClientApplicationId.eq(app.id))
+        .filter(ara::Column::ResourceApplicationId.in_subquery(builtin_ids(app.tenant_id)))
+        .one(conn)
         .await
-        .context("checking management API access of the app")?
-        .context("privilege query returned no row")?;
-    let privileged: bool = row.try_get("", "privileged").context("reading privilege")?;
-    if privileged {
+        .context("checking management API roles of the app")?;
+    let grant = cg::Entity::find()
+        .filter(cg::Column::TenantId.eq(app.tenant_id))
+        .filter(cg::Column::ClientApplicationId.eq(app.id))
+        .filter(cg::Column::ResourceApplicationId.in_subquery(builtin_ids(app.tenant_id)))
+        .one(conn)
+        .await
+        .context("checking management API consent of the app")?;
+    if role.is_some() || grant.is_some() {
         Err(AppError::Forbidden(
             "the app holds management API access; only a Global Admin can change its \
              credentials, redirect URIs or web origins"
@@ -168,14 +166,24 @@ pub async fn ensure_may_manage_credentials(
     }
 }
 
+/// `SELECT id FROM applications WHERE tenant_id = … AND builtin`.
+fn builtin_ids(tenant_id: Uuid) -> SelectStatement {
+    Query::select()
+        .column(applications::Column::Id)
+        .from(applications::Entity)
+        .and_where(applications::Column::TenantId.eq(tenant_id))
+        .and_where(applications::Column::Builtin.eq(true))
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{DbBackend, QueryTrait};
+    use sea_orm::QueryTrait;
 
     #[test]
     fn apps_are_locked_without_blocking_fk_checks() {
-        let sql = locked(Uuid::nil(), Uuid::nil())
+        let sql = locked(DbBackend::Postgres, Uuid::nil(), Uuid::nil())
             .build(DbBackend::Postgres)
             .to_string();
         assert!(sql.ends_with("FOR NO KEY UPDATE"), "{sql}");

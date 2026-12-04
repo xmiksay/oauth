@@ -25,7 +25,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{ROTATION_LOCK_KEY, try_lock};
+use super::{ROTATION_LOCK, try_lock};
 use crate::{config::Config, keys, tokens::DEFAULT_TTL_SECS};
 
 const ALGS: [SigningAlg; 2] = [SigningAlg::Rs256, SigningAlg::Es256];
@@ -79,7 +79,7 @@ pub async fn run_once(
     // The lock transaction only holds the leader lock; each tenant rotates
     // in its own transaction so one failing tenant doesn't block the rest.
     let lock = db.begin().await.context("starting rotation transaction")?;
-    if !try_lock(&lock, ROTATION_LOCK_KEY).await? {
+    if !try_lock(db, &lock, ROTATION_LOCK).await? {
         return Ok(None);
     }
     let tenant_ids: Vec<Uuid> = tenants::Entity::find()

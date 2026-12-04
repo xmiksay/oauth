@@ -18,6 +18,7 @@ use super::{
     ctx::{Ctx, diff, update_line},
     spec::IdpSpec,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     api::{
         guard::conflict_on_unique,
@@ -50,7 +51,7 @@ pub async fn lock_all(
         .column(idp::Column::Id)
         .filter(idp::Column::TenantId.eq(tenant_id))
         .order_by_asc(idp::Column::Id)
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .into_tuple::<Uuid>()
         .all(conn)
         .await

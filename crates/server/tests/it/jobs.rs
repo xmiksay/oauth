@@ -109,7 +109,7 @@ async fn key_rotation_publishes_activates_and_retires() {
     // Another replica holding the lock makes this one skip.
     let holder = f.db.begin().await.unwrap();
     assert!(
-        jobs::try_lock(&holder, jobs::ROTATION_LOCK_KEY)
+        jobs::try_lock(&f.db, &holder, jobs::ROTATION_LOCK)
             .await
             .unwrap()
     );

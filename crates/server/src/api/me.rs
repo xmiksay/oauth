@@ -5,8 +5,8 @@
 use axum::{extract::State, http::StatusCode};
 use entity::{applications, consent_grants, enums::NotifyEvent, sessions, users};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    QueryOrder, TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ use super::{
     user_actions::{list_sessions, session_view},
     users::detailed_view,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     app::AppState,
     audit::{EventType, Target},
@@ -187,7 +188,7 @@ pub async fn revoke_session(
     sessions::Entity::find_by_id(id)
         .filter(sessions::Column::TenantId.eq(tenant_id))
         .filter(sessions::Column::UserId.eq(user_id))
-        .lock_exclusive()
+        .lock_rows(txn.get_database_backend(), RowLock::Update)
         .one(&txn)
         .await?
         .ok_or(AppError::NotFound)?;

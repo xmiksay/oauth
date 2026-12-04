@@ -170,7 +170,7 @@ pub async fn grant(
     // otherwise take it after the presented token's row lock. Taking the
     // token row first would deadlock against them.
     backchannel::record_client(&txn, tenant.id, row.user_id, row.session_id, client.id).await?;
-    if !refresh::mark_rotated(&txn, row.id).await? {
+    if !refresh::mark_rotated(&txn, row.id, row.family_id).await? {
         // Revoked meanwhile (e.g. the session just ended) is no replay: no
         // alarm, but still finish the family's revocation.
         let current = refresh_tokens::Entity::find_by_id(row.id)

@@ -2,10 +2,11 @@
 
 use anyhow::Context;
 use entity::identity_providers;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::db::lock::{LockRows, RowLock};
 use crate::{keys::wrap, oidc::params::AuthRequest};
 
 /// The tenant's IdP `id`, enabled or not.
@@ -32,7 +33,7 @@ pub async fn lock_current(
 ) -> anyhow::Result<Option<identity_providers::Model>> {
     Ok(identity_providers::Entity::find_by_id(id)
         .filter(identity_providers::Column::TenantId.eq(tenant_id))
-        .lock_shared()
+        .lock_rows(conn.get_database_backend(), RowLock::Share)
         .one(conn)
         .await
         .context("locking identity provider")?

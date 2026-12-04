@@ -3,14 +3,17 @@
 //! the change committed. Details never carry secrets, passwords or tokens —
 //! only ids, names and changed field names.
 
-use std::net::IpAddr;
+use std::{collections::BTreeMap, net::IpAddr};
 
 use anyhow::Context;
 use entity::{
     audit_events,
     enums::{ActorType, Outcome},
+    tenants,
 };
-use sea_orm::{ActiveValue::Set, ConnectionTrait, EntityTrait};
+use sea_orm::{
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -212,22 +215,53 @@ pub async fn token_replay(
     .await
 }
 
-/// Deletes events older than their tenant's `audit_retention_days`.
+/// Deletes events older than their tenant's `audit_retention_days`: one
+/// DELETE per distinct retention, the cutoff computed here (date arithmetic
+/// on a column has no portable SQL form).
 pub async fn sweep(conn: &impl ConnectionTrait) -> anyhow::Result<u64> {
-    let result = conn
-        .execute_unprepared(
-            "DELETE FROM audit_events a USING tenants t \
-             WHERE a.tenant_id = t.id \
-               AND a.at < now() - make_interval(days => t.audit_retention_days)",
-        )
+    let tenants: Vec<(Uuid, i32)> = tenants::Entity::find()
+        .select_only()
+        .column(tenants::Column::Id)
+        .column(tenants::Column::AuditRetentionDays)
+        .into_tuple()
+        .all(conn)
         .await
-        .context("sweeping audit events")?;
-    Ok(result.rows_affected())
+        .context("loading audit retention")?;
+    let now = chrono::Utc::now().fixed_offset();
+    let mut deleted = 0;
+    for (days, ids) in by_retention(tenants) {
+        let result = audit_events::Entity::delete_many()
+            .filter(audit_events::Column::TenantId.is_in(ids))
+            .filter(audit_events::Column::At.lt(now - chrono::Duration::days(i64::from(days))))
+            .exec(conn)
+            .await
+            .context("sweeping audit events")?;
+        deleted += result.rows_affected;
+    }
+    Ok(deleted)
+}
+
+/// Tenant ids grouped by their retention in days.
+fn by_retention(tenants: Vec<(Uuid, i32)>) -> BTreeMap<i32, Vec<Uuid>> {
+    let mut out: BTreeMap<i32, Vec<Uuid>> = BTreeMap::new();
+    for (id, days) in tenants {
+        out.entry(days).or_default().push(id);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tenants_are_swept_per_retention() {
+        let (a, b, c) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let groups = by_retention(vec![(a, 30), (b, 90), (c, 30)]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[&30], [a, c]);
+        assert_eq!(groups[&90], [b]);
+    }
 
     /// The shape of `audit_events.event_type` (lowercase dotted names).
     fn shape_ok(name: &str) -> bool {

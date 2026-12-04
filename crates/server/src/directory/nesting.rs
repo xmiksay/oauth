@@ -12,17 +12,27 @@
 //!
 //! Lock order: [`lock`] is taken before any row lock of the transaction
 //! (the management API takes it first; `oauth apply` right after its own
-//! advisory lock, before its IdP and user locks). Nothing ever waits for it
+//! `apply:` lock, before its IdP and user locks). Both are rows of the
+//! `locks` table (`db::locks`). Nothing ever waits for it
 //! while holding a row lock, so it can't close a deadlock with the global
 //! order IdP → user → application → consent / session → tokens.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use anyhow::Context;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use entity::group_nestings;
+use sea_orm::{
+    ActiveValue::Set,
+    ConnectionTrait, EntityTrait, QueryResult, TryInsertResult,
+    sea_query::{
+        CommonTableExpression, Expr, ExprTrait, JoinType, Query, SelectStatement, UnionType,
+        WithClause,
+    },
+};
 use uuid::Uuid;
 
 use super::DirectoryError;
+use crate::db::locks;
 
 /// The longest allowed chain of group-in-group edges.
 pub const MAX_DEPTH: i32 = 8;
@@ -36,14 +46,56 @@ pub const CYCLE: &str =
 
 /// Serializes the tenant's nesting writes until the transaction ends.
 pub async fn lock(conn: &impl ConnectionTrait, tenant_id: Uuid) -> anyhow::Result<()> {
-    conn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT pg_advisory_xact_lock(hashtextextended('group-nesting:' || $1::text, 0))",
-        [tenant_id.into()],
-    ))
-    .await
-    .context("acquiring the group nesting lock")?;
-    Ok(())
+    locks::take(conn, &locks::per_tenant("group-nesting", tenant_id))
+        .await
+        .context("acquiring the group nesting lock")
+}
+
+/// Which way a walk follows the edges.
+#[derive(Clone, Copy)]
+enum Direction {
+    /// From a member group to the groups it is in.
+    Up,
+    /// From a group to its member groups.
+    Down,
+}
+
+/// `WITH RECURSIVE w(id, depth) AS (anchor UNION step)`: every group
+/// reachable from the anchor's `(id, depth)` rows within [`WALK_LIMIT`]
+/// edges, with its distance.
+fn walk(tenant_id: Uuid, anchor: SelectStatement, direction: Direction) -> WithClause {
+    let (from, next) = match direction {
+        Direction::Up => ("member_group_id", "group_id"),
+        Direction::Down => ("group_id", "member_group_id"),
+    };
+    let step = Query::select()
+        .expr(Expr::col(("e", next)))
+        .expr(Expr::col(("w", "depth")).add(1))
+        .from_as("group_nestings", "e")
+        .join(
+            JoinType::InnerJoin,
+            "w",
+            Expr::col(("e", from)).equals(("w", "id")),
+        )
+        .and_where(Expr::col(("e", "tenant_id")).eq(tenant_id))
+        .and_where(Expr::col(("w", "depth")).lt(WALK_LIMIT))
+        .to_owned();
+    let mut walked = anchor;
+    walked.union(UnionType::Distinct, step);
+    let cte = CommonTableExpression::new()
+        .query(walked)
+        .columns(["id", "depth"])
+        .table_name("w")
+        .to_owned();
+    WithClause::new().recursive(true).cte(cte).to_owned()
+}
+
+/// The anchor of a walk starting at `group` alone.
+fn from_group(group: Uuid) -> SelectStatement {
+    Query::select()
+        .expr(Expr::val(group))
+        .expr(Expr::val(0))
+        .to_owned()
 }
 
 /// Every group the user is in, directly or through nested groups, by id.
@@ -52,18 +104,23 @@ pub async fn user_groups(
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> anyhow::Result<Vec<Uuid>> {
+    let direct = Query::select()
+        .column("group_id")
+        .expr(Expr::val(0))
+        .from("group_members")
+        .and_where(Expr::col("tenant_id").eq(tenant_id))
+        .and_where(Expr::col("user_id").eq(user_id))
+        .to_owned();
+    let query = walk(tenant_id, direct, Direction::Up).query(
+        Query::select()
+            .distinct()
+            .column("id")
+            .from("w")
+            .order_by("id", sea_orm::Order::Asc)
+            .to_owned(),
+    );
     let rows = conn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r"WITH RECURSIVE g(id, depth) AS (
-                  SELECT group_id, 0 FROM group_members WHERE tenant_id = $1 AND user_id = $2
-                  UNION
-                  SELECT e.group_id, g.depth + 1 FROM group_nestings e JOIN g ON e.member_group_id = g.id
-                  WHERE e.tenant_id = $1 AND g.depth < $3
-              )
-              SELECT DISTINCT id FROM g ORDER BY id",
-            [tenant_id.into(), user_id.into(), WALK_LIMIT.into()],
-        ))
+        .query_all(&query)
         .await
         .context("loading group memberships")?;
     rows.iter()
@@ -88,6 +145,44 @@ pub fn refusal(cycle: bool, above: i32, below: i32) -> Option<String> {
     })
 }
 
+/// The groups a walk from `group` reaches, with the longest distance seen
+/// (`group` itself at 0).
+async fn reach(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    group: Uuid,
+    direction: Direction,
+) -> anyhow::Result<BTreeMap<Uuid, i32>> {
+    let query = walk(tenant_id, from_group(group), direction).query(
+        Query::select()
+            .column("id")
+            .column("depth")
+            .from("w")
+            .to_owned(),
+    );
+    let rows = conn
+        .query_all(&query)
+        .await
+        .context("checking group nesting")?;
+    let mut out = BTreeMap::new();
+    for row in &rows {
+        let id: Uuid = row.try_get("", "id").context("reading nesting check")?;
+        let depth = depth(row).context("reading nesting check")?;
+        let max = out.entry(id).or_insert(depth);
+        *max = Ord::max(*max, depth);
+    }
+    Ok(out)
+}
+
+/// The walk's `depth`: `0`, `+ 1` per step — typed `integer` by Postgres,
+/// possibly `bigint` elsewhere.
+fn depth(row: &QueryResult) -> anyhow::Result<i32> {
+    match row.try_get::<i32>("", "depth") {
+        Ok(depth) => Ok(depth),
+        Err(_) => Ok(i32::try_from(row.try_get::<i64>("", "depth")?)?),
+    }
+}
+
 /// Makes `member` a member of `parent` (both of the tenant) after the
 /// cycle and depth checks; false when it already was one. The caller holds
 /// [`lock`].
@@ -98,58 +193,29 @@ pub async fn insert_edge(
     member: Uuid,
     managed: bool,
 ) -> Result<bool, DirectoryError> {
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r"WITH RECURSIVE up(id, depth) AS (
-                  SELECT $2::uuid, 0
-                  UNION
-                  SELECT e.group_id, up.depth + 1 FROM group_nestings e JOIN up ON e.member_group_id = up.id
-                  WHERE e.tenant_id = $1 AND up.depth < $4
-              ), down(id, depth) AS (
-                  SELECT $3::uuid, 0
-                  UNION
-                  SELECT e.member_group_id, down.depth + 1 FROM group_nestings e JOIN down ON e.group_id = down.id
-                  WHERE e.tenant_id = $1 AND down.depth < $4
-              )
-              SELECT EXISTS (SELECT 1 FROM up WHERE id = $3) AS cycle,
-                     (SELECT max(depth) FROM up) AS above,
-                     (SELECT max(depth) FROM down) AS below",
-            [
-                tenant_id.into(),
-                parent.into(),
-                member.into(),
-                WALK_LIMIT.into(),
-            ],
-        ))
-        .await
-        .context("checking group nesting")?
-        .context("group nesting check returned no row")?;
-    let read = |col: &str| row.try_get::<i32>("", col);
-    let cycle: bool = row.try_get("", "cycle").context("reading nesting check")?;
-    let (above, below) = (read("above"), read("below"));
-    let (above, below) = (
-        above.context("reading nesting check")?,
-        below.context("reading nesting check")?,
-    );
+    let up = reach(conn, tenant_id, parent, Direction::Up).await?;
+    let down = reach(conn, tenant_id, member, Direction::Down).await?;
+    let cycle = up.contains_key(&member);
+    let above = up.values().copied().max().unwrap_or(0);
+    let below = down.values().copied().max().unwrap_or(0);
     if let Some(why) = refusal(cycle, above, below) {
         return Err(DirectoryError::Invalid(why));
     }
-    let added = conn
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r"INSERT INTO group_nestings (tenant_id, group_id, member_group_id, managed)
-              VALUES ($1, $2, $3, $4) ON CONFLICT (group_id, member_group_id) DO NOTHING",
-            [
-                tenant_id.into(),
-                parent.into(),
-                member.into(),
-                managed.into(),
-            ],
-        ))
-        .await
-        .context("adding group nesting")?;
-    Ok(added.rows_affected() > 0)
+    let added = group_nestings::Entity::insert(group_nestings::ActiveModel {
+        tenant_id: Set(tenant_id),
+        group_id: Set(parent),
+        member_group_id: Set(member),
+        managed: Set(managed),
+        ..Default::default()
+    })
+    .on_conflict_do_nothing_on([
+        group_nestings::Column::GroupId,
+        group_nestings::Column::MemberGroupId,
+    ])
+    .exec_without_returning(conn)
+    .await
+    .context("adding group nesting")?;
+    Ok(matches!(added, TryInsertResult::Inserted(n) if n > 0))
 }
 
 /// The `(parent, member)` edges below `root`: the groups whose members are
@@ -159,19 +225,22 @@ pub async fn edges_below(
     tenant_id: Uuid,
     root: Uuid,
 ) -> anyhow::Result<Vec<(Uuid, Uuid)>> {
+    let query = walk(tenant_id, from_group(root), Direction::Down).query(
+        Query::select()
+            .distinct()
+            .column(("e", "group_id"))
+            .column(("e", "member_group_id"))
+            .from_as("group_nestings", "e")
+            .join(
+                JoinType::InnerJoin,
+                "w",
+                Expr::col(("e", "group_id")).equals(("w", "id")),
+            )
+            .and_where(Expr::col(("e", "tenant_id")).eq(tenant_id))
+            .to_owned(),
+    );
     let rows = conn
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r"WITH RECURSIVE d(id, depth) AS (
-                  SELECT $2::uuid, 0
-                  UNION
-                  SELECT e.member_group_id, d.depth + 1 FROM group_nestings e JOIN d ON e.group_id = d.id
-                  WHERE e.tenant_id = $1 AND d.depth < $3
-              )
-              SELECT DISTINCT e.group_id, e.member_group_id
-              FROM group_nestings e JOIN d ON e.group_id = d.id WHERE e.tenant_id = $1",
-            [tenant_id.into(), root.into(), WALK_LIMIT.into()],
-        ))
+        .query_all(&query)
         .await
         .context("loading nested groups")?;
     rows.iter()

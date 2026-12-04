@@ -1,22 +1,26 @@
-//! Database connection and startup migrations.
+//! Database connection and startup migrations; row locks ([`lock`]) and
+//! named locks ([`locks`]).
+
+pub mod lock;
+pub mod locks;
 
 use std::{collections::HashSet, time::Duration};
 
 use anyhow::Context;
-use migration::{Migrator, MigratorTrait};
+use migration::{
+    IntoSchemaManagerConnection, Migrator, MigratorTrait, SchemaManager, seaql_migrations,
+};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, Statement,
-    TransactionTrait,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, TransactionTrait,
+    sea_query::{Asterisk, Query, SelectStatement},
 };
 
 use crate::{
     config::Config,
+    cors,
     directory::{self, builtin_apps},
 };
-
-/// Arbitrary but fixed advisory-lock key ("oauthmig" in ASCII) shared by every
-/// replica, so only one of them runs migrations at a time.
-pub const MIGRATION_LOCK_KEY: i64 = 0x6f61_7574_686d_6967;
 
 pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
     let mut opts = ConnectOptions::new(url);
@@ -28,10 +32,13 @@ pub async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
         .context("connecting to the database")
 }
 
-/// Applies pending migrations inside one transaction holding a
-/// transaction-scoped advisory lock. The lock lives exactly as long as the
-/// transaction (released on commit, rollback or dropped connection), so it can
-/// neither leak nor be taken on a different pooled session than the DDL.
+/// Applies pending migrations inside one transaction holding the
+/// [`locks::MIGRATIONS`] lock (a row of the `locks` table, created first if
+/// missing). The lock lives exactly as long as the transaction (released on
+/// commit, rollback or dropped connection), so it can neither leak nor be
+/// taken on a different pooled session than the DDL. The same transaction
+/// then fills derived rows for data that predates them
+/// ([`cors::origins::reconcile_all`]).
 pub async fn migrate(db: &DatabaseConnection) -> anyhow::Result<()> {
     let txn = begin_migrated(db).await?;
     txn.commit().await.context("committing migrations")
@@ -71,7 +78,11 @@ pub async fn migrate_and_reconcile(db: &DatabaseConnection, config: &Config) -> 
 /// writes the schema it was built for and must not migrate itself (a dry
 /// run changes nothing), so on an older database it stops before any write
 /// instead of failing halfway on a missing column.
-pub async fn ensure_migrated(conn: &impl ConnectionTrait) -> anyhow::Result<()> {
+pub async fn ensure_migrated<'c, C>(conn: &'c C) -> anyhow::Result<()>
+where
+    C: ConnectionTrait,
+    &'c C: IntoSchemaManagerConnection<'c>,
+{
     const HINT: &str = "run `oauth serve` or `oauth bootstrap` first to migrate it";
     let Some(applied) = applied_migrations(conn).await? else {
         anyhow::bail!("the database has no schema yet: {HINT}");
@@ -88,33 +99,25 @@ pub async fn ensure_migrated(conn: &impl ConnectionTrait) -> anyhow::Result<()> 
 }
 
 /// The recorded migration names, `None` without a `seaql_migrations` table.
-async fn applied_migrations(
-    conn: &impl ConnectionTrait,
-) -> anyhow::Result<Option<HashSet<String>>> {
-    let backend = conn.get_database_backend();
-    let exists = conn
-        .query_one_raw(Statement::from_string(
-            backend,
-            "SELECT to_regclass('seaql_migrations') IS NOT NULL AS present",
-        ))
+async fn applied_migrations<'c, C>(conn: &'c C) -> anyhow::Result<Option<HashSet<String>>>
+where
+    C: ConnectionTrait,
+    &'c C: IntoSchemaManagerConnection<'c>,
+{
+    let exists = SchemaManager::new(conn)
+        .has_table("seaql_migrations")
         .await
-        .context("checking the schema version")?
-        .map(|row| row.try_get::<bool>("", "present"))
-        .transpose()?
-        .unwrap_or(false);
+        .context("checking the schema version")?;
     if !exists {
         return Ok(None);
     }
-    let applied = conn
-        .query_all_raw(Statement::from_string(
-            backend,
-            "SELECT version FROM seaql_migrations",
-        ))
+    let applied = seaql_migrations::Entity::find()
+        .all(conn)
         .await
         .context("checking the schema version")?
-        .iter()
-        .map(|row| row.try_get::<String>("", "version"))
-        .collect::<Result<_, _>>()?;
+        .into_iter()
+        .map(|row| row.version)
+        .collect();
     Ok(Some(applied))
 }
 
@@ -137,22 +140,59 @@ fn refuse_legacy(applied: &HashSet<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `SELECT * FROM (inner) AS m`: a subquery reading the table its UPDATE /
+/// DELETE writes must be a derived table on MySQL (error 1093); Postgres
+/// and SQLite accept the same form.
+pub fn materialized(inner: SelectStatement) -> SelectStatement {
+    Query::select()
+        .column(Asterisk)
+        .from_subquery(inner, "m")
+        .to_owned()
+}
+
 async fn begin_migrated(db: &DatabaseConnection) -> anyhow::Result<DatabaseTransaction> {
+    db.ping()
+        .await
+        .context("reaching the database for the migration transaction")?;
+    // Before anything is created: a 0.3.0 database stays untouched.
+    if let Some(applied) = applied_migrations(db).await? {
+        refuse_legacy(&applied)?;
+    }
+    // The first DDL of migrating, so its failure reads like one.
+    ensure_locks_table(db).await.context("running migrations")?;
     let txn = db.begin().await.context("starting migration transaction")?;
-    txn.execute_raw(Statement::from_sql_and_values(
-        txn.get_database_backend(),
-        "SELECT pg_advisory_xact_lock($1)",
-        [MIGRATION_LOCK_KEY.into()],
-    ))
-    .await
-    .context("acquiring migration lock")?;
+    locks::take(&txn, locks::MIGRATIONS)
+        .await
+        .context("acquiring migration lock")?;
     if let Some(applied) = applied_migrations(&txn).await? {
         refuse_legacy(&applied)?;
     }
     Migrator::up(&txn, None)
         .await
         .context("running migrations")?;
+    let origins = cors::origins::reconcile_all(&txn).await?;
+    if origins > 0 {
+        tracing::info!(apps = origins, "rewrote CORS origin index rows");
+    }
     Ok(txn)
+}
+
+/// Creates the `locks` table unless it exists — outside any migration: it
+/// holds the migration lock itself. Replicas starting together may race on
+/// the `CREATE TABLE IF NOT EXISTS` (Postgres can then report a duplicate
+/// catalog row); the loser finds the table and carries on.
+pub async fn ensure_locks_table(db: &DatabaseConnection) -> anyhow::Result<()> {
+    let manager = SchemaManager::new(db);
+    if let Err(err) = manager.create_table(migration::locks::create_table()).await {
+        let exists = manager
+            .has_table(migration::locks::TABLE)
+            .await
+            .context("checking for the locks table")?;
+        if !exists {
+            return Err(err).context("creating the locks table");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -3,22 +3,26 @@
 //! management APIs. Contract: `docs/cors.md`.
 //!
 //! An app's effective allowed origins are its explicit `web_origins` plus,
-//! for a public client, the origins of its redirect URIs (computed on every
-//! request, never stored). Origins are compared as exact strings in the
-//! browser's serialization (`scheme://host[:port]`, lowercase, default
+//! for a public client, the origins of its redirect URIs ([`effective_origins`],
+//! the one derivation, in `entity::origins`). They are indexed in
+//! `application_origins` (rewritten by every app write, [`origins`]) so a
+//! request's origin is looked up, then checked against the matched apps
+//! themselves. Origins are compared as exact strings in the browser's
+//! serialization (`scheme://host[:port]`, lowercase, default
 //! port omitted), which [`validate_origin`] enforces on input.
 
 mod http;
+pub mod origins;
 
 use anyhow::Context;
-use entity::{applications, enums::ClientType};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use entity::{application_origins, applications};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
-use crate::oidc::redirect;
+use entity::origins::check_origin;
+pub use entity::origins::{effective_origins, origin_of};
 pub use http::{for_client, preflight_get, preflight_get_post, preflight_post, tenant_wide};
 
-const MAX_ORIGIN_LEN: usize = 512;
 /// A web origin as a browser serializes it in `Origin`: `https://host[:port]`
 /// or `http://127.0.0.1[:port]` / `http://[::1][:port]` (the loopback rule
 /// of redirect URIs). Lowercase, no default port, no path, query, fragment,
@@ -26,99 +30,6 @@ const MAX_ORIGIN_LEN: usize = 512;
 /// (internationalized names in punycode).
 pub fn validate_origin(origin: &str) -> Result<(), String> {
     check_origin(origin, false)
-}
-
-/// [`validate_origin`], plus `http://localhost[:port]` with
-/// `allow_localhost` (origins of an opted-in app's redirect URIs).
-fn check_origin(origin: &str, allow_localhost: bool) -> Result<(), String> {
-    let invalid = || {
-        format!(
-            "`{}` is not a valid web origin: use scheme://host[:port] with a lowercase \
-             https scheme and host (plain http only for 127.0.0.1 / [::1]), no path, \
-             trailing slash, query, fragment or wildcard, and no default port",
-            origin.escape_debug()
-        )
-    };
-    if origin.len() > MAX_ORIGIN_LEN || !origin.is_ascii() {
-        return Err(invalid());
-    }
-    let (scheme, authority) = origin.split_once("://").ok_or_else(invalid)?;
-    let default_port = match scheme {
-        "https" => 443,
-        "http" => 80,
-        _ => return Err(invalid()),
-    };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.contains(']') => (host, Some(port)),
-        _ => (authority, None),
-    };
-    let port_ok = port.is_none_or(|p| {
-        !p.starts_with('0')
-            && p.bytes().all(|b| b.is_ascii_digit())
-            && p.parse::<u16>().is_ok_and(|n| n != default_port)
-    });
-    let host_ok = match scheme {
-        "http" => redirect::loopback_hosts(allow_localhost).contains(&host),
-        _ => dns_host(host),
-    };
-    if port_ok && host_ok {
-        Ok(())
-    } else {
-        Err(invalid())
-    }
-}
-
-/// Lowercase dot-separated labels of `a-z 0-9 -`, none empty or with a
-/// leading / trailing `-`.
-fn dns_host(host: &str) -> bool {
-    (1..=253).contains(&host.len())
-        && host.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-}
-
-/// The origin a browser reports for pages under a (validated) redirect URI,
-/// or `None` when it has none we would accept (custom schemes, IPv6 https
-/// hosts, …). The host is lowercased and a default port dropped, as a
-/// browser serializes it. `http://localhost` counts with `allow_localhost`
-/// (the app's `allow_localhost_redirect`), like the loopback IPs always do.
-pub fn origin_of(redirect_uri: &str, allow_localhost: bool) -> Option<String> {
-    let (scheme, rest) = redirect_uri.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
-    let default = match scheme {
-        "https" => ":443",
-        "http" => ":80",
-        _ => return None,
-    };
-    let authority = authority.strip_suffix(default).unwrap_or(&authority);
-    let origin = format!("{scheme}://{authority}");
-    check_origin(&origin, allow_localhost)
-        .is_ok()
-        .then_some(origin)
-}
-
-/// The app's effective allowed origins: explicit first, then (public
-/// clients only — the SPAs) its redirect URIs' origins, deduplicated.
-pub fn effective_origins(app: &applications::Model) -> Vec<String> {
-    let mut out = app.web_origins.to_vec();
-    if app.client_type == ClientType::Public {
-        let localhost = app.allow_localhost_redirect;
-        for origin in app
-            .redirect_uris
-            .iter()
-            .filter_map(|uri| origin_of(uri, localhost))
-        {
-            if !out.contains(&origin) {
-                out.push(origin);
-            }
-        }
-    }
-    out
 }
 
 pub fn allows(app: &applications::Model, origin: &str) -> bool {
@@ -135,19 +46,31 @@ pub async fn tenant_allows(
     if check_origin(origin, true).is_err() {
         return Ok(false);
     }
-    // The lists are JSON (portable, not searchable in SQL), so the tenant's
-    // apps are matched here; `allows` is the exact check either way.
-    let apps = applications::Entity::find()
-        .filter(applications::Column::TenantId.eq(tenant_id))
+    let ids: Vec<Uuid> = application_origins::Entity::find()
+        .select_only()
+        .column(application_origins::Column::ApplicationId)
+        .filter(application_origins::Column::TenantId.eq(tenant_id))
+        .filter(application_origins::Column::Origin.eq(origin))
+        .into_tuple()
         .all(conn)
         .await
-        .context("loading the tenant's allowed origins")?;
+        .context("looking up the origin")?;
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    // The index only narrows the apps down; `allows` stays the rule.
+    let apps = applications::Entity::find()
+        .filter(applications::Column::TenantId.eq(tenant_id))
+        .filter(applications::Column::Id.is_in(ids))
+        .all(conn)
+        .await
+        .context("loading the apps allowing the origin")?;
     Ok(apps.iter().any(|app| allows(app, origin)))
 }
 
 #[cfg(test)]
 mod tests {
-    use entity::enums::{AccessTokenFormat, GroupsClaimFormat, SigningAlg};
+    use entity::enums::{AccessTokenFormat, ClientType, GroupsClaimFormat, SigningAlg};
 
     use super::*;
 

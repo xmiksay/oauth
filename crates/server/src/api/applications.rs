@@ -185,10 +185,8 @@ pub async fn create(
     let loopback = state.config.idp_allow_http_loopback;
     apply(&mut row, &body, &client_id, client_type, loopback)?;
     let txn = state.db.begin().await?;
-    let app = applications::Entity::insert(row)
-        .exec_with_returning(&txn)
-        .await
-        .map_err(map_write_error)?;
+    // `ActiveModel::insert`: its `after_save` fills the CORS origin index.
+    let app = row.insert(&txn).await.map_err(map_write_error)?;
     caller
         .audit(
             &txn,

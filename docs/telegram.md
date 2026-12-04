@@ -61,7 +61,7 @@ Telegram is unset.
 
 | Message | Effect |
 |---|---|
-| `/start <code>` | Consumes the link code (one `DELETE … RETURNING` on its SHA-256: single use, expired codes never match) and links this chat to its user, replacing the user's earlier chat; audit `user.mfa.telegram_link` (`via: bot`), "MFA changed" notice. Reply names the tenant and the masked address. A chat may be linked to several users (one person in several tenants) |
+| `/start <code>` | Consumes the link code (looked up by its SHA-256, then one conditional `DELETE` of that row: only the redemption that deletes it wins — single use, expired codes never match) and links this chat to its user, replacing the user's earlier chat; audit `user.mfa.telegram_link` (`via: bot`), "MFA changed" notice. Reply names the tenant and the masked address. A chat may be linked to several users (one person in several tenants) |
 | `/start` with a missing / unknown / expired / used code, or one of a since-disabled user or tenant | Generic "invalid or has expired" reply (the code is spent) |
 | `/stop` | Unlinks every user linked to this chat (each audited `user.mfa.telegram_unlink`, `via: bot`, and sent the "MFA changed" notice — by email, as the chat is gone) |
 | anything else | Short help text |
@@ -91,7 +91,8 @@ password like with TOTP or a passkey; `factors` contains `telegram`.
   Sends are limited to **3 per 15 minutes per user**, across transactions.
 - `POST /api/authn/tx/{tx}/telegram {code}`: every call first spends one of
   the code's **5 guesses** (an `UPDATE … WHERE attempts < 5 AND expires_at >
-  now()`, so concurrent guesses can't exceed it), then compares the hash in
+  CURRENT_TIMESTAMP AND code_hash = <the looked-up hash>`, so concurrent
+  guesses can't exceed it), then compares the hash in
   constant time; a match deletes the code (fenced on its hash: single use)
   and the sign-in continues like TOTP with `amr = ["pwd","otp","mfa"]`.
   Codes live **5 minutes**. Wrong / expired / used / dead are the same

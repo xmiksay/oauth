@@ -6,8 +6,9 @@
 //! names so startup can point at it).
 //!
 //! The server applies all pending migrations in ONE transaction (holding a
-//! lock, see `oauth_server::db::migrate`), so a migration must be
-//! transaction-safe: no `CREATE INDEX CONCURRENTLY` and the like.
+//! row of the `locks` table, see [`locks`] and `oauth_server::db::migrate`),
+//! so a migration must be transaction-safe: no `CREATE INDEX CONCURRENTLY`
+//! and the like.
 //!
 //! Conventions:
 //! - Builders only: `SchemaManager` + sea-query (`Table`, `ColumnDef`,
@@ -47,9 +48,12 @@
 //! - Constraint and index names are explicit and stable (code matches some
 //!   of them, e.g. `users_tenant_email`).
 
-pub use sea_orm_migration::prelude::*;
+pub use sea_orm_migration::{prelude::*, seaql_migrations};
 
+mod cols;
+pub mod locks;
 mod m20261205_000001_baseline;
+mod m20261206_000002_application_origins;
 
 /// The baseline's name, as recorded in `seaql_migrations`.
 pub const BASELINE: &str = m20261205_000001_baseline::NAME;
@@ -91,6 +95,9 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261205_000001_baseline::Migration)]
+        vec![
+            Box::new(m20261205_000001_baseline::Migration),
+            Box::new(m20261206_000002_application_origins::Migration),
+        ]
     }
 }

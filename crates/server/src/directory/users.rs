@@ -4,17 +4,17 @@ use anyhow::Context;
 use entity::{
     directory_role_assignments,
     enums::{DirectoryRole, EmailTokenPurpose, UserType},
-    users,
+    opaque_access_tokens, refresh_tokens, sessions, users,
 };
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement,
-    sea_query::{Expr, OnConflict},
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    sea_query::{Condition, Expr, OnConflict, Query},
 };
 use uuid::Uuid;
 
-use crate::{backchannel, device_flow, mail::tokens};
+use crate::{backchannel, device_flow, mail::tokens, tokens::opaque};
 
 use super::{
     DirectoryError, display_name, password, reject_control_chars, violates_foreign_key,
@@ -190,25 +190,49 @@ pub async fn revoke_credentials(
     // Before the sessions go: a redemption holding a request row finishes
     // first, and the DELETE below (a fresh snapshot) then sees its session.
     device_flow::deny_unredeemed(conn, tenant_id, user_id).await?;
-    for sql in [
-        "DELETE FROM sessions WHERE tenant_id = $1 AND user_id = $2 \
-         AND ($3::uuid IS NULL OR id <> $3)",
-        "UPDATE refresh_tokens SET revoked_at = now() \
-         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL \
-         AND ($3::uuid IS NULL OR session_id <> $3)",
-        "UPDATE opaque_access_tokens SET revoked_at = now() \
-         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL \
-         AND ($3::uuid IS NULL OR family_id IS NULL OR family_id NOT IN \
-              (SELECT family_id FROM refresh_tokens WHERE tenant_id = $1 AND session_id = $3))",
-    ] {
-        conn.execute_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            sql,
-            [tenant_id.into(), user_id.into(), keep_session.into()],
-        ))
+    sessions::Entity::delete_many()
+        .filter(sessions::Column::TenantId.eq(tenant_id))
+        .filter(sessions::Column::UserId.eq(user_id))
+        .filter(Condition::all().add_option(keep_session.map(|k| sessions::Column::Id.ne(k))))
+        .exec(conn)
         .await
-        .context("revoking the user's sessions and tokens")?;
-    }
+        .context("revoking the user's sessions")?;
+    refresh_tokens::Entity::update_many()
+        .col_expr(refresh_tokens::Column::RevokedAt, Expr::current_timestamp())
+        .filter(refresh_tokens::Column::TenantId.eq(tenant_id))
+        .filter(refresh_tokens::Column::UserId.eq(user_id))
+        .filter(refresh_tokens::Column::RevokedAt.is_null())
+        .filter(
+            Condition::all()
+                .add_option(keep_session.map(|k| refresh_tokens::Column::SessionId.ne(k))),
+        )
+        .exec(conn)
+        .await
+        .context("revoking the user's refresh tokens")?;
+    // Spared: opaque tokens of the families started in the kept session.
+    let spared = keep_session.map(|keep| {
+        Condition::any()
+            .add(opaque_access_tokens::Column::FamilyId.is_null())
+            .add(
+                opaque_access_tokens::Column::FamilyId.not_in_subquery(
+                    Query::select()
+                        .column(refresh_tokens::Column::FamilyId)
+                        .from(refresh_tokens::Entity)
+                        .and_where(refresh_tokens::Column::TenantId.eq(tenant_id))
+                        .and_where(refresh_tokens::Column::SessionId.eq(keep))
+                        .to_owned(),
+                ),
+            )
+    });
+    opaque::revoke_where(
+        conn,
+        Condition::all()
+            .add(opaque_access_tokens::Column::TenantId.eq(tenant_id))
+            .add(opaque_access_tokens::Column::UserId.eq(user_id))
+            .add_option(spared),
+    )
+    .await
+    .context("revoking the user's opaque tokens")?;
     Ok(())
 }
 

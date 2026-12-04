@@ -9,15 +9,18 @@ pub mod user_code;
 
 use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
-use entity::{StringList, device_authorizations, enums::DeviceStatus};
+use entity::{StringList, device_authorizations, enums::DeviceStatus, sessions};
 use sea_orm::{
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect,
     sea_query::{Expr, OnConflict},
 };
 use uuid::Uuid;
 
-use crate::secret;
+use crate::{
+    db::lock::{LockRows, RowLock},
+    secret,
+};
 
 /// Lifetime of a device authorization (`expires_in`).
 pub const TTL_SECS: i64 = 900;
@@ -121,7 +124,7 @@ pub async fn by_device_code(
         .filter(device_authorizations::Column::TenantId.eq(tenant_id))
         .filter(device_authorizations::Column::DeviceCodeHash.eq(secret::hash(device_code)));
     if lock {
-        query = query.lock_exclusive();
+        query = query.lock_rows(conn.get_database_backend(), RowLock::Update);
     }
     query.one(conn).await.context("looking up device code")
 }
@@ -203,19 +206,18 @@ pub async fn lock_approving_session(
     tenant_id: Uuid,
     session_id: Uuid,
 ) -> anyhow::Result<bool> {
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "WITH s AS (SELECT expires_at FROM sessions \
-               WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE) \
-             SELECT EXISTS (SELECT 1 FROM s WHERE expires_at > now()) AS live",
-            [tenant_id.into(), session_id.into()],
-        ))
+    // Locked whether or not it expired; live = not expired yet.
+    let expires_at: Option<DateTime<FixedOffset>> = sessions::Entity::find()
+        .select_only()
+        .column(sessions::Column::ExpiresAt)
+        .filter(sessions::Column::TenantId.eq(tenant_id))
+        .filter(sessions::Column::Id.eq(session_id))
+        .lock_rows(conn.get_database_backend(), RowLock::KeyShare)
+        .into_tuple()
+        .one(conn)
         .await
-        .context("locking the approving session")?
-        .context("locking the approving session returned no row")?;
-    row.try_get::<bool>("", "live")
-        .context("reading whether the approving session is live")
+        .context("locking the approving session")?;
+    Ok(expires_at.is_some_and(|at| at > chrono::Utc::now().fixed_offset()))
 }
 
 /// Denies every approved, not yet redeemed request of the user — on the

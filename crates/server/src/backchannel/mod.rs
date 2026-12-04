@@ -15,15 +15,22 @@ pub mod token;
 
 use anyhow::Context;
 use chrono::Duration;
-use entity::enums::Channel;
-use sea_orm::{ConnectionTrait, Statement};
+use entity::{applications, enums::Channel, session_clients, sessions, users};
+use sea_orm::{
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    sea_query::{Condition, Expr, ExprTrait, Query},
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::mail::{
-    outbox::{self, NewMessage},
-    templates::Rendered,
+use crate::{
+    db::lock::{LockRows, RowLock},
+    mail::{
+        outbox::{self, NewMessage},
+        templates::Rendered,
+    },
 };
 
 /// `outbox.kind` of logout token deliveries.
@@ -68,21 +75,17 @@ pub async fn lock_user(
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> anyhow::Result<UserLock> {
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "SELECT disabled FROM users WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
-            [tenant_id.into(), user_id.into()],
-        ))
+    let disabled: Option<bool> = users::Entity::find()
+        .select_only()
+        .column(users::Column::Disabled)
+        .filter(users::Column::TenantId.eq(tenant_id))
+        .filter(users::Column::Id.eq(user_id))
+        .lock_rows(conn.get_database_backend(), RowLock::KeyShare)
+        .into_tuple()
+        .one(conn)
         .await
         .context("locking the user")?;
-    let Some(row) = row else {
-        return Ok(UserLock::Gone);
-    };
-    let disabled: bool = row
-        .try_get("", "disabled")
-        .context("reading whether the user is disabled")?;
-    Ok(UserLock::from_disabled(disabled))
+    Ok(disabled.map_or(UserLock::Gone, UserLock::from_disabled))
 }
 
 /// The applications a token request issues for — its client and resource
@@ -102,12 +105,14 @@ pub async fn lock_apps(
     ids: &[Uuid],
 ) -> anyhow::Result<bool> {
     for id in lock_order(ids) {
-        let row = conn
-            .query_one_raw(Statement::from_sql_and_values(
-                conn.get_database_backend(),
-                "SELECT 1 AS one FROM applications WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
-                [tenant_id.into(), id.into()],
-            ))
+        let row: Option<Uuid> = applications::Entity::find()
+            .select_only()
+            .column(applications::Column::Id)
+            .filter(applications::Column::TenantId.eq(tenant_id))
+            .filter(applications::Column::Id.eq(id))
+            .lock_rows(conn.get_database_backend(), RowLock::KeyShare)
+            .into_tuple()
+            .one(conn)
             .await
             .context("locking the application")?;
         if row.is_none() {
@@ -173,26 +178,35 @@ pub async fn record_client(
     if !lock_user(conn, tenant_id, user_id).await?.is_active() {
         return Ok(false);
     }
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "WITH s AS (SELECT tenant_id, id FROM sessions \
-               WHERE tenant_id = $1 AND id = $2 AND user_id = $4 FOR KEY SHARE), \
-             ins AS (INSERT INTO session_clients (tenant_id, session_id, application_id) \
-               SELECT tenant_id, id, $3 FROM s ON CONFLICT DO NOTHING) \
-             SELECT EXISTS (SELECT 1 FROM s) AS live",
-            [
-                tenant_id.into(),
-                session_id.into(),
-                application_id.into(),
-                user_id.into(),
-            ],
-        ))
+    // The session is held from here, so it is still there for the insert.
+    let live: Option<Uuid> = sessions::Entity::find()
+        .select_only()
+        .column(sessions::Column::Id)
+        .filter(sessions::Column::TenantId.eq(tenant_id))
+        .filter(sessions::Column::Id.eq(session_id))
+        .filter(sessions::Column::UserId.eq(user_id))
+        .lock_rows(conn.get_database_backend(), RowLock::KeyShare)
+        .into_tuple()
+        .one(conn)
         .await
-        .context("recording the session's client")?
-        .context("recording the session's client returned no row")?;
-    row.try_get::<bool>("", "live")
-        .context("reading whether the session is live")
+        .context("locking the session")?;
+    if live.is_none() {
+        return Ok(false);
+    }
+    session_clients::Entity::insert(session_clients::ActiveModel {
+        tenant_id: Set(tenant_id),
+        session_id: Set(session_id),
+        application_id: Set(application_id),
+        ..Default::default()
+    })
+    .on_conflict_do_nothing_on([
+        session_clients::Column::SessionId,
+        session_clients::Column::ApplicationId,
+    ])
+    .exec_without_returning(conn)
+    .await
+    .context("recording the session's client")?;
+    Ok(true)
 }
 
 /// Queues a logout notification for every client with a back-channel URI
@@ -210,33 +224,51 @@ pub async fn queue(
     tenant_id: Uuid,
     ended: Ended,
 ) -> anyhow::Result<()> {
-    let (session, user, keep) = match ended {
-        Ended::Session(id) => (Some(id), None, None),
-        Ended::User { user_id, keep } => (None, Some(user_id), keep),
-    };
-    let filter = [tenant_id.into(), session.into(), user.into(), keep.into()];
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        "SELECT id FROM sessions s WHERE s.tenant_id = $1 \
-         AND ($2::uuid IS NULL OR s.id = $2) \
-         AND ($3::uuid IS NULL OR s.user_id = $3) \
-         AND ($4::uuid IS NULL OR s.id <> $4) ORDER BY s.id FOR UPDATE",
-        filter.clone(),
-    ))
-    .await
-    .context("locking the ended sessions")?;
+    let _locked: Vec<Uuid> = sessions::Entity::find()
+        .select_only()
+        .column(sessions::Column::Id)
+        .filter(ended_sessions(tenant_id, ended))
+        .order_by_asc(sessions::Column::Id)
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
+        .into_tuple()
+        .all(conn)
+        .await
+        .context("locking the ended sessions")?;
+    let sc = session_clients::Entity;
+    let recipients = Query::select()
+        .column((sc, session_clients::Column::SessionId))
+        .column((sessions::Entity, sessions::Column::UserId))
+        .column((sc, session_clients::Column::ApplicationId))
+        .from(sc)
+        .inner_join(
+            sessions::Entity,
+            Condition::all()
+                .add(
+                    Expr::col((sessions::Entity, sessions::Column::TenantId))
+                        .equals((sc, session_clients::Column::TenantId)),
+                )
+                .add(
+                    Expr::col((sessions::Entity, sessions::Column::Id))
+                        .equals((sc, session_clients::Column::SessionId)),
+                ),
+        )
+        .inner_join(
+            applications::Entity,
+            Condition::all()
+                .add(
+                    Expr::col((applications::Entity, applications::Column::TenantId))
+                        .equals((sc, session_clients::Column::TenantId)),
+                )
+                .add(
+                    Expr::col((applications::Entity, applications::Column::Id))
+                        .equals((sc, session_clients::Column::ApplicationId)),
+                ),
+        )
+        .and_where(applications::Column::BackchannelLogoutUri.is_not_null())
+        .cond_where(ended_sessions(tenant_id, ended))
+        .to_owned();
     let rows = conn
-        .query_all_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "SELECT sc.session_id, s.user_id, sc.application_id FROM session_clients sc \
-             JOIN sessions s ON s.tenant_id = sc.tenant_id AND s.id = sc.session_id \
-             JOIN applications a ON a.tenant_id = sc.tenant_id AND a.id = sc.application_id \
-             WHERE sc.tenant_id = $1 AND a.backchannel_logout_uri IS NOT NULL \
-             AND ($2::uuid IS NULL OR s.id = $2) \
-             AND ($3::uuid IS NULL OR s.user_id = $3) \
-             AND ($4::uuid IS NULL OR s.id <> $4)",
-            filter,
-        ))
+        .query_all(&recipients)
         .await
         .context("finding back-channel logout recipients")?;
     for row in rows {
@@ -261,6 +293,18 @@ pub async fn queue(
         outbox::enqueue(conn, master_key, msg).await?;
     }
     Ok(())
+}
+
+/// The `sessions` rows `ended` names (columns qualified by table, so the
+/// condition also fits a join).
+fn ended_sessions(tenant_id: Uuid, ended: Ended) -> Condition {
+    let tenant = Condition::all().add(sessions::Column::TenantId.eq(tenant_id));
+    match ended {
+        Ended::Session(id) => tenant.add(sessions::Column::Id.eq(id)),
+        Ended::User { user_id, keep } => tenant
+            .add(sessions::Column::UserId.eq(user_id))
+            .add_option(keep.map(|keep| sessions::Column::Id.ne(keep))),
+    }
 }
 
 #[cfg(test)]

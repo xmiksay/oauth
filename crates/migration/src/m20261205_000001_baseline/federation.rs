@@ -4,7 +4,7 @@
 
 use sea_orm_migration::prelude::*;
 
-use super::cols::*;
+use crate::cols::*;
 
 /// Identity providers come before groups (`group_members.idp_id`).
 pub async fn providers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

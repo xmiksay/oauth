@@ -15,7 +15,7 @@ use entity::{
 };
 use sea_orm::{
     ActiveEnum, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QuerySelect, TransactionTrait,
+    TransactionTrait,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -29,6 +29,7 @@ use super::{
     page::{self, Order, PageParams, Paged},
     ts,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     app::AppState,
     audit::{Actor, EventType, Target},
@@ -101,7 +102,7 @@ pub(crate) async fn lock(
 ) -> AppResult<identity_providers::Model> {
     identity_providers::Entity::find_by_id(id)
         .filter(identity_providers::Column::TenantId.eq(tenant_id))
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .one(conn)
         .await?
         .ok_or(AppError::NotFound)

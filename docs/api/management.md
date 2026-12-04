@@ -110,7 +110,7 @@ Additional rules:
   (oldest first) except the audit log (newest first). Unpaged lists return
   `{ "items": [...] }`.
 - **Search** (`?search=`): case-insensitive substring, literal (no
-  wildcards), ≤ 256 characters. Implemented as `ILIKE '%…%'` without a
+  wildcards), ≤ 256 characters. Implemented as `LOWER(col) LIKE '%…%'` (the search folded like `entity::fold::key`) without a
   trigram index: a sequential scan per tenant, fine for directories of
   thousands of objects; add `pg_trgm` indexes before it isn't.
 - `PATCH` with nothing to change returns the object unchanged (no audit

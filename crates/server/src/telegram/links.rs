@@ -5,8 +5,9 @@ use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
 use entity::{telegram_link_codes, telegram_links, telegram_otps};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement,
-    sea_query::OnConflict,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    sea_query::{Condition, Expr, ExprTrait, OnConflict},
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -56,28 +57,35 @@ pub async fn issue_code(
     Ok(IssuedCode { code, expires_at })
 }
 
-/// Consumes a live code atomically (one `DELETE … RETURNING`, so two racing
+/// Consumes a live code atomically (looked up, then one conditional
+/// `DELETE` of that row whose affected count decides, so two racing
 /// redemptions can't both succeed); the `(tenant, user)` it was issued for.
 pub async fn consume_code(
     conn: &impl ConnectionTrait,
     code: &str,
 ) -> anyhow::Result<Option<(Uuid, Uuid)>> {
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "DELETE FROM telegram_link_codes WHERE code_hash = $1 AND expires_at > now() \
-             RETURNING tenant_id, user_id",
-            [secret::hash(code).into()],
-        ))
+    use telegram_link_codes::Column;
+    let live = || {
+        Condition::all()
+            .add(Column::CodeHash.eq(secret::hash(code)))
+            .add(Expr::col(Column::ExpiresAt).gt(Expr::current_timestamp()))
+    };
+    let Some(found) = telegram_link_codes::Entity::find()
+        .filter(live())
+        .one(conn)
+        .await
+        .context("looking up Telegram link code")?
+    else {
+        return Ok(None);
+    };
+    // Whoever deletes the row redeemed it: of racing redemptions one wins.
+    let deleted = telegram_link_codes::Entity::delete_many()
+        .filter(Column::Id.eq(found.id))
+        .filter(live())
+        .exec(conn)
         .await
         .context("consuming Telegram link code")?;
-    row.map(|r| -> anyhow::Result<(Uuid, Uuid)> {
-        Ok((
-            r.try_get("", "tenant_id").context("link code tenant")?,
-            r.try_get("", "user_id").context("link code user")?,
-        ))
-    })
-    .transpose()
+    Ok((deleted.rows_affected == 1).then_some((found.tenant_id, found.user_id)))
 }
 
 pub async fn find(

@@ -9,9 +9,7 @@ pub mod takeover;
 
 use anyhow::Context;
 use entity::{enums::DirectoryRole, tenants, users};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
-};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -21,10 +19,6 @@ use crate::{
     db,
     directory::{self, NewTenant, NewUser, SlugOutcome, SlugVia, builtin_apps, password},
 };
-
-/// Serializes concurrent bootstraps ("oauthbst" in ASCII); distinct from the
-/// migration lock so it can be taken after migrating.
-const BOOTSTRAP_LOCK_KEY: i64 = 0x6f61_7574_6862_7374;
 
 const DEFAULT_DISPLAY_NAME: &str = "Administrator";
 
@@ -128,7 +122,8 @@ impl Report {
 }
 
 /// Migrates, then creates whatever is missing — all under one transaction
-/// holding [`BOOTSTRAP_LOCK_KEY`].
+/// holding [`db::locks::BOOTSTRAP`] (distinct from the migration lock, so it
+/// is taken after migrating).
 pub async fn run(
     db: &DatabaseConnection,
     config: &Config,
@@ -140,13 +135,9 @@ pub async fn run(
     db::migrate(db).await?;
 
     let txn = db.begin().await.context("starting bootstrap transaction")?;
-    txn.execute_raw(Statement::from_sql_and_values(
-        txn.get_database_backend(),
-        "SELECT pg_advisory_xact_lock($1)",
-        [BOOTSTRAP_LOCK_KEY.into()],
-    ))
-    .await
-    .context("acquiring bootstrap lock")?;
+    db::locks::take(&txn, db::locks::BOOTSTRAP)
+        .await
+        .context("acquiring bootstrap lock")?;
 
     // Same rule as `serve`: a stored system tenant under another slug is
     // refused, or renamed with SYSTEM_TENANT_RENAME=1.

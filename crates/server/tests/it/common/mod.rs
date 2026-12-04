@@ -27,8 +27,8 @@ use axum::{
     body::{Body, to_bytes},
     http::{HeaderValue, Request, StatusCode, header},
 };
-use oauth_server::{config::Config, db::MIGRATION_LOCK_KEY};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use oauth_server::{config::Config, db};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use testcontainers_modules::{
     postgres::Postgres,
     testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner},
@@ -225,15 +225,16 @@ pub fn no_web_dist() -> &'static Path {
     Path::new("/nonexistent/web/dist")
 }
 
-/// Calls `func` (e.g. `pg_advisory_lock`) with the migration lock key.
-pub async fn advisory(conn: &impl ConnectionTrait, func: &str) {
-    conn.execute_raw(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        format!("SELECT {func}($1)"),
-        [MIGRATION_LOCK_KEY.into()],
-    ))
-    .await
-    .expect("advisory lock call");
+/// Another "replica" mid-migration: a transaction holding the migration
+/// lock (creating the `locks` table first, as `db::migrate` does). Commit
+/// or roll it back to release the lock.
+pub async fn hold_migration_lock(conn: &DatabaseConnection) -> sea_orm::DatabaseTransaction {
+    db::ensure_locks_table(conn).await.expect("locks table");
+    let holder = conn.begin().await.expect("begin");
+    db::locks::take(&holder, db::locks::MIGRATIONS)
+        .await
+        .expect("migration lock");
+    holder
 }
 
 pub const PUBLIC_URL: &str = "https://id.example.test";

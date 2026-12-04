@@ -27,7 +27,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{SECRET_EXPIRY_LOCK_KEY, try_lock};
+use super::{SECRET_EXPIRY_LOCK, try_lock};
 use crate::{
     config::Config,
     mail::{
@@ -58,7 +58,7 @@ pub async fn run_once(
         .begin()
         .await
         .context("starting secret expiry transaction")?;
-    if !try_lock(&txn, SECRET_EXPIRY_LOCK_KEY).await? {
+    if !try_lock(db, &txn, SECRET_EXPIRY_LOCK).await? {
         return Ok(None);
     }
     let due = client_secrets::Entity::find()

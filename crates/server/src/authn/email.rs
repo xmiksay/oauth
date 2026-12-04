@@ -18,12 +18,13 @@ use entity::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QuerySelect, TransactionTrait,
+    TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{AuthnError, AuthnResult, JsonBody, ctx::Ctx, ip::ClientIp, rate_limit};
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     app::AppState,
     audit::{self, EventType},
@@ -92,7 +93,7 @@ pub(super) async fn owner(
 ) -> AuthnResult<users::Model> {
     users::Entity::find_by_id(token.user_id)
         .filter(users::Column::TenantId.eq(ctx.tenant.id))
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .one(conn)
         .await?
         .filter(|u| tokens::still_valid(token, u))

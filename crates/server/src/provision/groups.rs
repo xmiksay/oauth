@@ -6,7 +6,7 @@ use anyhow::Context;
 use entity::{group_members, groups, users};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, sea_query::LockType,
+    QueryOrder,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ use super::{
     refs,
     spec::GroupSpec,
 };
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     api::{
         groups::{NAME_TAKEN, insert_member},
@@ -63,7 +64,7 @@ pub async fn lock_referenced(
         .filter(groups::Column::TenantId.eq(cx.tenant_id))
         .filter(groups::Column::DisplayNameKey.is_in(keys))
         .order_by_asc(groups::Column::Id)
-        .lock(LockType::KeyShare)
+        .lock_rows(conn.get_database_backend(), RowLock::KeyShare)
         .all(conn)
         .await
         .context("locking referenced groups")?;

@@ -146,7 +146,8 @@ ever accepted by the apex tenant.
 state (sessions, codes, login transactions, rate limits), so the app is
 otherwise stateless and needs no sticky sessions or volumes. The
 `DATABASE_URL` role needs DDL rights on it: every replica runs pending migrations on
-startup, all in one transaction holding `pg_advisory_xact_lock`, so
+startup, all in one transaction holding the `migrations` row of the
+`locks` table (created by the first start; [architecture.md](architecture.md#locks-dblock-dblocks)), so
 concurrent starts serialize and a failed migration rolls back and exits
 non-zero. There is no separate migration job. A migration that can refuse
 existing data is listed under [Upgrade notes](#upgrade-notes): run its
@@ -156,7 +157,8 @@ fixed (the old ones keep serving).
 **Replicas.** Any number of replicas is safe, and two or more (with a
 disruption budget keeping one available) avoid downtime on rollouts and node
 drains. Background jobs (key rotation, cleanup, outbox delivery) take a
-per-run advisory lock, so only one replica does each run.
+per-run named lock (a `locks` row, `SKIP LOCKED`), so only one replica does
+each run.
 
 ## CI jobs
 
@@ -330,8 +332,9 @@ and `oauth apply` refuses to run on one; nothing is changed by either.
    reference for a rollback (restore the dump, redeploy 0.3.0).
 3. **Stop every replica** (scale the Deployment to 0, or pause Argo CD's
    rollout and scale down) — 0.3.0 can't write the converted schema, and
-   0.4.0 can't start before the conversion. The script also takes the
-   migration lock, so a replica started by mistake waits.
+   0.4.0 can't start before the conversion. The script also takes 0.3.0's
+   migration lock, so a 0.3.0 replica started by mistake waits; a 0.4.0 one
+   refuses to start until the script committed.
 4. **Run the script** as the database owner:
 
    ```sh
@@ -345,12 +348,14 @@ and `oauth apply` refuses to run on one; nothing is changed by either.
    `*.UTF-8` locale other than Turkish / Azeri and on builtin `C.UTF-8`; on
    ICU or `PG_UNICODE_FAST` names containing `İ` or `Σ` must be renamed
    first; on any other locale (e.g. `C`) non-ASCII names must.
-5. **Deploy 0.4.0** (scale back up). Startup finds the baseline recorded and
-   migrates nothing.
+5. **Deploy 0.4.0** (scale back up). Startup finds the baseline recorded,
+   creates the `locks` table, applies the migrations after the baseline
+   (e.g. `m20261206_000002_application_origins`) like on any database and
+   fills the CORS origin index of the existing apps.
 
 The conversion is verified in CI (`tests/it/schema_upgrade.rs`): a 0.3.0
-database with data, converted, has exactly the schema a fresh 0.4.0
-database gets, and keeps its rows.
+database with data, converted and then migrated, has exactly the schema a
+fresh 0.4.0 database gets, and keeps its rows.
 
 ### Case-insensitively unique group names (0.3.0, migration `m20261121_000011_group_names`)
 

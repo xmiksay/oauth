@@ -65,8 +65,9 @@ where
     A: sea_orm::ActiveModelTrait + sea_orm::ActiveModelBehavior + Send,
     <A::Entity as EntityTrait>::Model: sea_orm::IntoActiveModel<A>,
 {
-    A::Entity::insert(row)
-        .exec_with_returning(conn)
+    // `ActiveModel::insert` runs the entity's hooks (an app's `after_save`
+    // fills its CORS origin index).
+    row.insert(conn)
         .await
         .with_context(|| format!("inserting built-in {what}"))
 }
@@ -183,6 +184,7 @@ pub async fn reconcile_all(conn: &impl ConnectionTrait, config: &Config) -> anyh
             row.redirect_uris = Set(redirect.into());
             row.post_logout_redirect_uris = Set(post_logout.into());
             row.updated_at = Set(chrono::Utc::now().fixed_offset());
+            // `after_save` rewrites the SPA's CORS origin index rows.
             row.update(conn)
                 .await
                 .context("rewriting built-in SPA redirect URIs")?;

@@ -5,14 +5,14 @@ use std::collections::{BTreeSet, HashSet};
 
 use anyhow::bail;
 use entity::applications;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::LockType,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use uuid::Uuid;
 
 use super::{ctx::Ctx, spec::AppSpec};
-use crate::api::app_rules::lock_app;
+use crate::{
+    api::app_rules::lock_app,
+    db::lock::{LockRows, RowLock},
+};
 
 /// Locks, in id order and before apply writes to any app, consent or token,
 /// every existing app the run will write or reference: the undeclared
@@ -50,10 +50,10 @@ pub async fn lock(
         let spec = specs.iter().find(|s| s.client_id == app.client_id);
         let declared = spec.map(|s| &s.identifier_uri);
         let lock = lock_type(app.managed, &app.identifier_uri, declared);
-        let written = lock != LockType::KeyShare;
+        let written = lock != RowLock::KeyShare;
         let found = applications::Entity::find_by_id(app.id)
             .filter(applications::Column::TenantId.eq(cx.tenant_id))
-            .lock(lock)
+            .lock_rows(conn.get_database_backend(), lock)
             .one(conn)
             .await?;
         let Some(found) = found else { continue };
@@ -76,12 +76,12 @@ fn lock_type(
     managed: bool,
     stored: &Option<String>,
     declared: Option<&Option<Option<String>>>,
-) -> LockType {
+) -> RowLock {
     match declared {
-        None if managed => LockType::Update,
-        None => LockType::KeyShare,
-        Some(Some(uri)) if uri != stored => LockType::Update,
-        Some(_) => LockType::NoKeyUpdate,
+        None if managed => RowLock::Update,
+        None => RowLock::KeyShare,
+        Some(Some(uri)) if uri != stored => RowLock::Update,
+        Some(_) => RowLock::NoKeyUpdate,
     }
 }
 
@@ -109,28 +109,28 @@ fn ensure_locked(locked: &HashSet<Uuid>, id: Uuid) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    fn lock(stored: &Option<String>, declared: Option<&Option<Option<String>>>) -> LockType {
+    fn lock(stored: &Option<String>, declared: Option<&Option<Option<String>>>) -> RowLock {
         lock_type(false, stored, declared)
     }
 
     #[test]
     fn deleted_apps_and_key_changes_take_the_strong_lock() {
         let uri = || Some("api://a".to_owned());
-        assert_eq!(lock_type(true, &uri(), None), LockType::Update);
-        assert_eq!(lock(&uri(), Some(&Some(None))), LockType::Update);
+        assert_eq!(lock_type(true, &uri(), None), RowLock::Update);
+        assert_eq!(lock(&uri(), Some(&Some(None))), RowLock::Update);
         let other = Some(Some("api://b".to_owned()));
-        assert_eq!(lock(&uri(), Some(&other)), LockType::Update);
-        assert_eq!(lock(&uri(), Some(&Some(uri()))), LockType::NoKeyUpdate);
-        assert_eq!(lock(&uri(), Some(&None)), LockType::NoKeyUpdate);
-        assert_eq!(lock(&None, Some(&Some(None))), LockType::NoKeyUpdate);
-        assert_eq!(lock_type(true, &uri(), Some(&None)), LockType::NoKeyUpdate);
+        assert_eq!(lock(&uri(), Some(&other)), RowLock::Update);
+        assert_eq!(lock(&uri(), Some(&Some(uri()))), RowLock::NoKeyUpdate);
+        assert_eq!(lock(&uri(), Some(&None)), RowLock::NoKeyUpdate);
+        assert_eq!(lock(&None, Some(&Some(None))), RowLock::NoKeyUpdate);
+        assert_eq!(lock_type(true, &uri(), Some(&None)), RowLock::NoKeyUpdate);
     }
 
     #[test]
     fn apps_only_referenced_take_the_weakest_lock() {
-        assert_eq!(lock_type(false, &None, None), LockType::KeyShare);
+        assert_eq!(lock_type(false, &None, None), RowLock::KeyShare);
         let uri = Some("api://a".to_owned());
-        assert_eq!(lock_type(false, &uri, None), LockType::KeyShare);
+        assert_eq!(lock_type(false, &uri, None), RowLock::KeyShare);
     }
 
     #[test]

@@ -9,11 +9,11 @@ use chrono::{DateTime, Duration, FixedOffset};
 use entity::{sessions, tenants, users};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QuerySelect,
 };
 use uuid::Uuid;
 
 use super::cookie::{self, Kind};
+use crate::db::lock::{LockRows, RowLock};
 use crate::{config::Config, secret};
 
 const MAX_USER_AGENT: usize = 512;
@@ -124,7 +124,7 @@ pub async fn lock_live(
     let now = chrono::Utc::now().fixed_offset();
     Ok(sessions::Entity::find_by_id(id)
         .filter(sessions::Column::TenantId.eq(tenant_id))
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .one(conn)
         .await
         .context("locking session")?

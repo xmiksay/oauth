@@ -11,7 +11,6 @@ use sea_orm_migration::prelude::*;
 
 mod applications;
 mod audit;
-mod cols;
 mod device;
 mod directory;
 mod federation;

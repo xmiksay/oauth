@@ -6,9 +6,12 @@
 //! `audit_retention_days`.
 
 use anyhow::Context;
-use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, TransactionTrait,
+    sea_query::{Expr, ExprTrait, Query},
+};
 
-use super::{SWEEPER_LOCK_KEY, try_lock};
+use super::{SWEEPER_LOCK, try_lock};
 use crate::audit;
 
 /// Tables with an `expires_at` column, swept in this order.
@@ -32,14 +35,17 @@ const TABLES: [&str; 14] = [
 /// Rows deleted per table; `None` if another replica holds the lock.
 pub async fn run_once(db: &DatabaseConnection) -> anyhow::Result<Option<Vec<(&'static str, u64)>>> {
     let txn = db.begin().await.context("starting sweep transaction")?;
-    if !try_lock(&txn, SWEEPER_LOCK_KEY).await? {
+    if !try_lock(db, &txn, SWEEPER_LOCK).await? {
         return Ok(None);
     }
     let mut report = Vec::with_capacity(TABLES.len() + 1);
     for table in TABLES {
-        // Table names come from the constant above, never from input.
+        let delete = Query::delete()
+            .from_table(table)
+            .and_where(Expr::col("expires_at").lt(Expr::current_timestamp()))
+            .to_owned();
         let result = txn
-            .execute_unprepared(&format!("DELETE FROM {table} WHERE expires_at < now()"))
+            .execute(&delete)
             .await
             .with_context(|| format!("sweeping {table}"))?;
         report.push((table, result.rows_affected()));

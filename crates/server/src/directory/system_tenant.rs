@@ -9,11 +9,11 @@ use anyhow::{Context, bail};
 use entity::{enums::Outcome, tenants};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    QuerySelect,
 };
 use serde_json::json;
 
 use super::{find_tenant_by_slug, retired_slugs};
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     audit::{self, Actor, Event, EventType, Target},
     config::Config,
@@ -62,7 +62,7 @@ pub async fn reconcile_slug(
     // renamed row instead of renaming (and auditing) it again.
     let Some(tenant) = tenants::Entity::find()
         .filter(tenants::Column::IsSystem.eq(true))
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .one(conn)
         .await
         .context("locking the system tenant")?

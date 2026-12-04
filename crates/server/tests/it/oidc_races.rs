@@ -170,7 +170,11 @@ async fn revocation_during_a_rotation_leaves_no_live_token() {
 
     // Another request mid-rotation: A rotated and B inserted, uncommitted.
     let txn = f.db.begin().await.unwrap();
-    assert!(refresh::mark_rotated(&txn, a.id).await.unwrap());
+    assert!(
+        refresh::mark_rotated(&txn, a.id, a.family_id)
+            .await
+            .unwrap()
+    );
     let b = refresh::issue(
         &txn,
         NewRefresh {

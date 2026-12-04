@@ -9,7 +9,8 @@ use entity::{
     tenants,
 };
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+    QueryFilter,
 };
 use serde_json::{Value, json};
 
@@ -152,10 +153,8 @@ pub async fn ensure(
         None => {
             let mut row = new_row(tenant.id, &opts.client_id, ClientType::Confidential);
             row.display_name = Set(DISPLAY_NAME.to_owned());
-            let app = applications::Entity::insert(row)
-                .exec_with_returning(conn)
-                .await
-                .map_err(map_write_error)?;
+            // `ActiveModel::insert`: its `after_save` fills the CORS origin index.
+            let app = row.insert(conn).await.map_err(map_write_error)?;
             let details = json!({ "client_id": app.client_id });
             let target = Target::Application(app.id);
             audit(

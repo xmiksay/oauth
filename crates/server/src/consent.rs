@@ -8,12 +8,13 @@
 
 use std::collections::HashSet;
 
+use crate::db::lock::{LockRows, RowLock};
 use anyhow::Context;
 use entity::{StringList, app_scopes, consent_grants};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     sea_query::{Condition, OnConflict},
 };
 use uuid::Uuid;
@@ -123,7 +124,7 @@ async fn load_granted(
         // (`api::apps_scopes::delete_scope`).
         select = select
             .order_by_asc(consent_grants::Column::Id)
-            .lock_shared();
+            .lock_rows(conn.get_database_backend(), RowLock::Share);
     }
     let grants = select.all(conn).await.context("loading consent grants")?;
     Ok(grants.into_iter().flat_map(|g| g.scopes).collect())
@@ -159,7 +160,7 @@ pub async fn store_grant(
                 Some(user_id) => consent_grants::Column::UserId.eq(user_id),
                 None => consent_grants::Column::UserId.is_null(),
             })
-            .lock_exclusive()
+            .lock_rows(conn.get_database_backend(), RowLock::Update)
             .one(conn)
             .await
             .context("loading consent grant")?;

@@ -21,8 +21,8 @@ use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
 use entity::{enums::Channel, outbox, tenants};
 use sea_orm::{
-    ActiveEnum, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
-    QueryFilter, Statement, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, TransactionTrait,
     sea_query::{Condition, Expr, ExprTrait},
 };
 use tokio_util::sync::CancellationToken;
@@ -31,12 +31,11 @@ use zeroize::Zeroizing;
 use super::try_lock;
 use crate::{
     config::Config,
+    db::lock::{LockRows, RowLock},
     keys::wrap,
     mail::{Email, MailError, Mailer, outbox::next_attempt},
 };
 
-/// "oauthobx" in ASCII: the email channel's leader lock.
-pub const OUTBOX_LOCK_KEY: i64 = 0x6f61_7574_686f_6278;
 const LEASE_SECS: i64 = 600;
 /// Slack for clock skew between replicas: no send starts this close to the
 /// end of the lease (on top of the send's own budget).
@@ -48,9 +47,9 @@ pub const LEASE: Duration = Duration::seconds(LEASE_SECS);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     /// Leader lock of the channel's runs. One per channel: the channels run
-    /// side by side (back-channel on its own task), and a shared key would
+    /// side by side (back-channel on its own task), and a shared lock would
     /// make overlapping claims skip their tick.
-    pub lock_key: i64,
+    pub lock: &'static str,
     /// Messages leased per run.
     pub batch: u64,
     /// Upper bound of one delivery (lettre's SMTP timeout is per command;
@@ -61,19 +60,17 @@ pub struct Policy {
 pub const fn policy(channel: Channel) -> Policy {
     match channel {
         Channel::Email => Policy {
-            lock_key: OUTBOX_LOCK_KEY,
+            lock: "outbox:email",
             batch: 8,
             send_secs: 60,
         },
-        // "oauthobt"
         Channel::Telegram => Policy {
-            lock_key: 0x6f61_7574_686f_6274,
+            lock: "outbox:telegram",
             batch: 8,
             send_secs: 60,
         },
-        // "oauthobb"
         Channel::Backchannel => Policy {
-            lock_key: 0x6f61_7574_686f_6262,
+            lock: "outbox:backchannel",
             batch: 32,
             send_secs: 15,
         },
@@ -137,31 +134,41 @@ pub async fn claim(
 ) -> anyhow::Result<Option<Vec<outbox::Model>>> {
     let policy = policy(channel);
     let txn = db.begin().await.context("starting outbox claim")?;
-    if !try_lock(&txn, policy.lock_key).await? {
+    if !try_lock(db, &txn, policy.lock).await? {
         return Ok(None);
     }
-    let rows = outbox::Entity::find()
-        .from_raw_sql(Statement::from_sql_and_values(
-            txn.get_database_backend(),
-            r"UPDATE outbox SET attempts = attempts + 1, next_attempt_at = $2
-              WHERE id IN (
-                  SELECT id FROM outbox
-                  WHERE channel = $4 AND sent_at IS NULL AND dead_at IS NULL
-                    AND next_attempt_at <= $1 AND expires_at > $1
-                  ORDER BY next_attempt_at
-                  LIMIT $3
-                  FOR UPDATE SKIP LOCKED)
-              RETURNING *",
-            [
-                now.into(),
-                (now + LEASE).into(),
-                policy.batch.into(),
-                channel.to_value().into(),
-            ],
-        ))
+    use outbox::Column;
+    // Locked first (skipping rows a straggling run of an older leader still
+    // holds), then leased: the claim is the UPDATE of exactly these rows.
+    let ids: Vec<uuid::Uuid> = outbox::Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::Channel.eq(channel))
+        .filter(Column::SentAt.is_null())
+        .filter(Column::DeadAt.is_null())
+        .filter(Column::NextAttemptAt.lte(now))
+        .filter(Column::ExpiresAt.gt(now))
+        .order_by_asc(Column::NextAttemptAt)
+        .limit(policy.batch)
+        .lock_rows_skip_locked(txn.get_database_backend(), RowLock::Update)
+        .into_tuple()
         .all(&txn)
         .await
         .context("claiming outbox messages")?;
+
+    outbox::Entity::update_many()
+        .col_expr(Column::Attempts, Expr::col(Column::Attempts).add(1))
+        .col_expr(Column::NextAttemptAt, Expr::val(now + LEASE))
+        .filter(Column::Id.is_in(ids.iter().copied()))
+        .exec(&txn)
+        .await
+        .context("leasing outbox messages")?;
+    let rows = outbox::Entity::find()
+        .filter(Column::Id.is_in(ids))
+        .order_by_asc(Column::Id)
+        .all(&txn)
+        .await
+        .context("reading claimed outbox messages")?;
     txn.commit().await.context("committing outbox claim")?;
     Ok(Some(rows))
 }
@@ -355,7 +362,7 @@ mod tests {
     use sea_orm::Iterable;
 
     use super::*;
-    use crate::jobs::{ROTATION_LOCK_KEY, SWEEPER_LOCK_KEY};
+    use crate::jobs::{ROTATION_LOCK, SECRET_EXPIRY_LOCK, SWEEPER_LOCK};
 
     struct Hang;
 
@@ -366,11 +373,9 @@ mod tests {
     }
 
     #[test]
-    fn every_channel_has_its_own_lock_key() {
-        let mut keys: Vec<i64> = Channel::iter().map(|c| policy(c).lock_key).collect();
-        // Keeps the key replicas of older releases take for email.
-        assert_eq!(policy(Channel::Email).lock_key, OUTBOX_LOCK_KEY);
-        keys.extend([SWEEPER_LOCK_KEY, ROTATION_LOCK_KEY]);
+    fn every_channel_has_its_own_lock() {
+        let mut keys: Vec<&str> = Channel::iter().map(|c| policy(c).lock).collect();
+        keys.extend([SWEEPER_LOCK, ROTATION_LOCK, SECRET_EXPIRY_LOCK]);
         let n = keys.len();
         keys.sort_unstable();
         keys.dedup();

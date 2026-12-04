@@ -1,4 +1,4 @@
-//! Column, key and constraint builders shared by the baseline's areas.
+//! Column, key and constraint builders shared by the migrations.
 //! Every type here maps onto Postgres, MySQL 8 and SQLite alike; see the
 //! crate docs for the portability rules they encode.
 

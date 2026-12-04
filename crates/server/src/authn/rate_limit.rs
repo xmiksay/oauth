@@ -10,7 +10,12 @@ use std::net::IpAddr;
 
 use anyhow::Context;
 use chrono::{DateTime, FixedOffset, TimeZone, Utc};
-use sea_orm::{ConnectionTrait, Statement};
+use entity::rate_limit_buckets;
+use sea_orm::{
+    ActiveValue::Set,
+    ConnectionTrait, EntityTrait,
+    sea_query::{Expr, OnConflict},
+};
 use uuid::Uuid;
 
 use crate::secret;
@@ -217,25 +222,27 @@ pub async fn count(
 ) -> anyhow::Result<i32> {
     let start = window_start_at(now, limit)?;
     let expires = start + chrono::Duration::seconds(limit.window_secs);
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            r"INSERT INTO rate_limit_buckets (tenant_id, key_hash, window_start, count, expires_at)
-              VALUES ($1, $2, $3, 1, $4)
-              ON CONFLICT (tenant_id, key_hash, window_start)
-              DO UPDATE SET count = rate_limit_buckets.count + 1
-              RETURNING count",
-            [
-                tenant_id.into(),
-                secret::hash(key).into(),
-                start.into(),
-                expires.into(),
-            ],
-        ))
-        .await
-        .context("counting rate limit attempt")?
-        .context("rate limit upsert returned no row")?;
-    row.try_get("", "count").context("reading rate limit count")
+    use rate_limit_buckets::Column;
+    use sea_orm::sea_query::ExprTrait;
+    let bucket = rate_limit_buckets::Entity::insert(rate_limit_buckets::ActiveModel {
+        tenant_id: Set(tenant_id),
+        key_hash: Set(secret::hash(key)),
+        window_start: Set(start),
+        count: Set(1),
+        expires_at: Set(expires),
+    })
+    .on_conflict(
+        OnConflict::columns([Column::TenantId, Column::KeyHash, Column::WindowStart])
+            .value(
+                Column::Count,
+                Expr::col((rate_limit_buckets::Entity, Column::Count)).add(1),
+            )
+            .to_owned(),
+    )
+    .exec_with_returning(conn)
+    .await
+    .context("counting rate limit attempt")?;
+    Ok(bucket.count)
 }
 
 /// Whether the bucket is already full, without counting an attempt — for a
@@ -250,21 +257,11 @@ pub async fn check(
     now: DateTime<Utc>,
 ) -> anyhow::Result<Result<(), u64>> {
     let start = window_start_at(now, limit)?;
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            r"SELECT count FROM rate_limit_buckets
-              WHERE tenant_id = $1 AND key_hash = $2 AND window_start = $3",
-            [tenant_id.into(), secret::hash(key).into(), start.into()],
-        ))
+    let count = rate_limit_buckets::Entity::find_by_id((tenant_id, secret::hash(key), start))
+        .one(conn)
         .await
-        .context("reading rate limit bucket")?;
-    let count: i32 = match row {
-        Some(row) => row
-            .try_get("", "count")
-            .context("reading rate limit count")?,
-        None => 0,
-    };
+        .context("reading rate limit bucket")?
+        .map_or(0, |bucket| bucket.count);
     if count >= limit.max {
         Ok(Err(retry_after(now.timestamp(), limit.window_secs)))
     } else {

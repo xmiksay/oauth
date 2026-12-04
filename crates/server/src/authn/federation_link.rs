@@ -10,13 +10,12 @@ use entity::{
     enums::{NotifyEvent, Outcome as AuditOutcome},
     sessions, users,
 };
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::{ctx::Ctx, federation::go};
+use crate::db::lock::{LockRows, RowLock};
 use crate::{
     audit,
     federation::{
@@ -69,7 +68,7 @@ async fn session_live(
     let now = chrono::Utc::now().fixed_offset();
     Ok(sessions::Entity::find_by_id(id)
         .filter(sessions::Column::TenantId.eq(ctx.tenant.id))
-        .lock_shared()
+        .lock_rows(conn.get_database_backend(), RowLock::Share)
         .one(conn)
         .await?
         .is_some_and(|s| s.user_id == user_id && s.expires_at > now))
@@ -149,7 +148,7 @@ pub async fn complete(
     // refused like an ended session.
     let user_ok = users::Entity::find_by_id(user.id)
         .filter(users::Column::TenantId.eq(ctx.tenant.id))
-        .lock_shared()
+        .lock_rows(txn.get_database_backend(), RowLock::Share)
         .one(&txn)
         .await?
         .is_some_and(|u| !u.disabled);

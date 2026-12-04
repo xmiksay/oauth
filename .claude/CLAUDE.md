@@ -20,7 +20,7 @@ same-origin. Repo: `github.com:xmiksay/oauth`.
 |---|---|
 | `crates/server/` | bin `oauth` (`serve`, `bootstrap`, `apply`, `telegram`) + lib `oauth_server` (all modules; integration tests use it) |
 | `crates/entity/` | SeaORM entities (one file per table) + `enums.rs` |
-| `crates/migration/` | `sea-orm-migration` Migrator: one portable baseline (sea-query builders only, no raw SQL), append-only; 0.3.0 databases are converted once by `docs/upgrade/0.4.0-postgres.sql` |
+| `crates/migration/` | `sea-orm-migration` Migrator: a portable baseline + later migrations (sea-query builders only, no raw SQL; shared builders in `cols.rs`), append-only; `locks.rs` = the `locks` table `db::migrate` creates before migrating; 0.3.0 databases are converted once to the baseline by `docs/upgrade/0.4.0-postgres.sql` |
 | `web/` | Vite + Vue 3 + TS + Tailwind + Pinia SPA (`/` portal, `/login`, `/logout`, `/device`, `/myaccount`, `/admin` on each tenant host); conventions below |
 | `docs/examples/k8s.yml` | Non-authoritative Kubernetes example (ConfigMap, Deployment, Service, PDB, Ingress for apex + `*.` wildcard); used by no real deployment; the real ones are chart `oauth` in the deploy repo `Sourcelab/deploy` (Argo CD). Requirements every deployment must meet: [docs/deploy.md](../docs/deploy.md#deployment-requirements) |
 | `.github/workflows/ci.yml` | `gate` (`make lint` + `make test` + `make web-build`) and `docker` (build only) on PR, push to `main` and `v*` tags; `publish` pushes to GHCR (`:main` + `:sha-<short>` + `:main-<YYYYMMDDHHmmss>` (commit time, UTC) from `main`, `:X.Y.Z` from `vX.Y.Z`, which must equal the workspace version, be on `main` and not be in GHCR yet; releases build without cache). CI never deploys: Argo CD (`Sourcelab/deploy`, chart `oauth`) rolls test.oauth.cz to the newest `main-*` and oauth.cz to the newest `X.Y.Z`. Actions pinned by SHA. Environments, release procedure: [docs/deploy.md](../docs/deploy.md) |
@@ -79,8 +79,9 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   expect_used, panic, indexing_slicing}` are on workspace-wide; the integration test
   binary (`tests/it/main.rs`) allows them at crate level).
 - Migrations are append-only and run on startup, all pending ones in ONE
-  transaction holding `pg_advisory_xact_lock` — so they must be
-  transaction-safe (no `CREATE INDEX CONCURRENTLY`). They are dialect-neutral
+  transaction holding the `migrations` named lock (`db::locks`; `db::migrate`
+  creates the `locks` table itself first, outside any migration) — so they
+  must be transaction-safe (no `CREATE INDEX CONCURRENTLY`). They are dialect-neutral
   (rules in `crates/migration/src/lib.rs`): `SchemaManager` / sea-query
   builders only — no `execute_unprepared`, `Expr::cust` or `Statement` — and
   only types, CHECKs and keys Postgres, MySQL 8 and SQLite all support. The
@@ -88,6 +89,19 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   is a new migration. `db::migrate` / `ensure_migrated` refuse a 0.3.0
   database (its `seaql_migrations` lists `migration::LEGACY_MIGRATIONS`)
   until it was converted ([docs/deploy.md](../docs/deploy.md#upgrading-to-040)).
+- No hand-written SQL in the server either: sea-orm / sea-query builders
+  only (no `execute_unprepared`, `Statement`, `*_raw`, `Expr::cust`, no
+  Postgres functions or operators like `ILIKE`, `= ANY`, `->>`; JSON columns
+  are filtered in Rust after a narrower query; recursive walks are sea-query
+  `WithClause` CTEs; a subquery reading the table its UPDATE / DELETE writes
+  goes through `db::materialized`). Row locks only through `db::lock`
+  (`.lock_rows(conn.get_database_backend(), RowLock::…)`; the strengths below
+  are their Postgres names, `RowLock::lock_type` maps them per backend) —
+  never `lock_exclusive` / `lock_shared` / `.lock(LockType…)`. Serializing
+  something that has no row is a named lock (`db::locks::take` / `try_take`,
+  a `locks` row `FOR UPDATE` [`SKIP LOCKED`], transaction-scoped; per tenant
+  via `locks::per_tenant`), never an advisory lock. Rationale and the list of
+  names: [docs/architecture.md](../docs/architecture.md#locks-dblock-dblocks).
 - Metric labels must stay bounded (route templates, fixed enums) — never raw
   paths, tenant slugs, methods or user input.
 - Build identity (`build_info`): `crates/server/build.rs` bakes the commit from
@@ -272,15 +286,15 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   `authn::AuthnError`. Never redirect to a `redirect_uri` before it matched
   the client's registration.
 - Background work goes in `jobs` behind `jobs::try_lock` (per-run
-  `pg_try_advisory_xact_lock`) so replicas never double-run it.
+  named lock `FOR UPDATE SKIP LOCKED`) so replicas never double-run it.
 - Nested groups (`directory::nesting`, `group_nestings`): membership is
   transitive everywhere it counts — resolve a user's groups only through
   `nesting::user_groups` (= `tokens::principal::user_groups`, one recursive
   CTE), never by reading `group_members` alone. Edges are added only via
   `nesting::insert_edge` (cycle + depth ≤ `MAX_DEPTH` 8 check) while holding
-  `nesting::lock` (per-tenant `group-nesting:` advisory xact lock), taken
+  `nesting::lock` (per-tenant `group-nesting:` named lock), taken
   before any row lock of the transaction (apply: right after its own
-  advisory lock, only when the file lists a member group); removals need no
+  `apply:` lock, only when the file lists a member group); removals need no
   lock. Federation group mappings never write edges.
 - Apps with `assignment_required` serve only principals holding one of
   their roles (`oidc::assignment`): authorize (after sign-in, before
@@ -356,7 +370,13 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
 - CORS (`cors`, [cors.md](../docs/cors.md)) only on discovery,
   JWKS, token, revoke and userinfo — never on the login / management APIs.
   An app's allowed origins = `web_origins` ∪ (public clients) its redirect
-  URIs' origins, computed per request; token / revoke echo only an origin of
+  URIs' origins (`entity::origins::effective_origins`, the one derivation),
+  indexed in `application_origins`: `applications`' `after_save` rewrites an
+  app's rows on its transaction, so write apps only through
+  `ActiveModel::insert` / `update` (never `Entity::insert` / `update_many` on
+  `client_type`, `redirect_uris`, `web_origins`, `allow_localhost_redirect`);
+  `tenant_allows` looks the origin up, then checks `cors::allows` on the
+  matched apps. Token / revoke echo only an origin of
   the client named in the request; always `Vary: Origin`, never
   `Allow-Credentials`.
 - Writes that must be atomic with token issuance (code consume, refresh
@@ -372,7 +392,7 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   app's `managed` client secret, never an unmanaged one — names restricted to
   `provision::spec::ENV_PREFIX` = `OAUTH_APPLY_`; never give a server env
   var that prefix). It locks all the tenant's IdPs (`provision::idps::lock_all`)
-  right after its advisory lock, before any user (IdP → user); a new step
+  right after its `apply:` lock, before any user (IdP → user); a new step
   must not lock an IdP later, and re-locking one goes through
   `idps::relock` (refuses an IdP `lock_all` didn't lock).
 - Never log request query strings (they carry codes / hints / tx ids);

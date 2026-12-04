@@ -2,15 +2,19 @@
 //! last-Global-Admin rule.
 
 use anyhow::Context;
-use entity::{enums::DirectoryRole, users};
+use entity::{directory_role_assignments, enums::DirectoryRole, users};
 use sea_orm::{
-    ActiveEnum, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect,
 };
 use uuid::Uuid;
 
 use super::auth::{Caller, directory_roles};
 use crate::{
     authz,
+    db::{
+        self,
+        lock::{LockRows, RowLock},
+    },
     error::{AppError, AppResult},
 };
 
@@ -37,7 +41,7 @@ pub async fn lock_user(
 ) -> AppResult<users::Model> {
     users::Entity::find_by_id(id)
         .filter(users::Column::TenantId.eq(tenant_id))
-        .lock_exclusive()
+        .lock_rows(conn.get_database_backend(), RowLock::Update)
         .one(conn)
         .await?
         .ok_or(AppError::NotFound)
@@ -80,7 +84,7 @@ pub async fn ensure_can_modify_user(
 
 /// Call inside the transaction that is about to remove `user_id`'s
 /// effective GlobalAdmin role (unassign, disable, delete): 409 if no other
-/// enabled Global Admin would remain. A per-tenant advisory lock makes
+/// enabled Global Admin would remain. A per-tenant lock (`global-admins:`) makes
 /// concurrent removals serialize, so two admins can't demote each other at
 /// once and leave the tenant without one.
 pub async fn ensure_not_last_global_admin(
@@ -88,35 +92,29 @@ pub async fn ensure_not_last_global_admin(
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> AppResult<()> {
-    let backend = conn.get_database_backend();
-    conn.execute_raw(Statement::from_sql_and_values(
-        backend,
-        "SELECT pg_advisory_xact_lock(hashtextextended('global-admins:' || $1::text, 0))",
-        [tenant_id.into()],
-    ))
-    .await
-    .context("taking the global admin lock")?;
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            backend,
-            r"SELECT
-                  bool_or(d.user_id = $2) AS target_is_admin,
-                  count(*) FILTER (WHERE d.user_id <> $2 AND NOT u.disabled) AS others
-              FROM directory_role_assignments d
-              JOIN users u ON u.tenant_id = d.tenant_id AND u.id = d.user_id
-              WHERE d.tenant_id = $1 AND d.role = $3",
-            [
-                tenant_id.into(),
-                user_id.into(),
-                DirectoryRole::GlobalAdmin.to_value().into(),
-            ],
-        ))
+    db::locks::take(conn, &db::locks::per_tenant("global-admins", tenant_id))
         .await
-        .context("counting global admins")?
-        .context("count query returned no row")?;
-    let target_is_admin: Option<bool> = row.try_get("", "target_is_admin").context("reading")?;
-    let others: i64 = row.try_get("", "others").context("reading")?;
-    if target_is_admin == Some(true) && others == 0 {
+        .context("taking the global admin lock")?;
+    let admins: Vec<Uuid> = directory_role_assignments::Entity::find()
+        .select_only()
+        .column(directory_role_assignments::Column::UserId)
+        .filter(directory_role_assignments::Column::TenantId.eq(tenant_id))
+        .filter(directory_role_assignments::Column::Role.eq(DirectoryRole::GlobalAdmin))
+        .into_tuple()
+        .all(conn)
+        .await
+        .context("loading global admins")?;
+    if !admins.contains(&user_id) {
+        return Ok(());
+    }
+    let others = users::Entity::find()
+        .filter(users::Column::TenantId.eq(tenant_id))
+        .filter(users::Column::Id.is_in(admins.into_iter().filter(|id| *id != user_id)))
+        .filter(users::Column::Disabled.eq(false))
+        .count(conn)
+        .await
+        .context("counting global admins")?;
+    if others == 0 {
         return Err(AppError::Conflict(
             "the tenant's last enabled Global Admin cannot be removed, disabled or deleted".into(),
         ));

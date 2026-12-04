@@ -10,7 +10,7 @@
 
 use sea_orm_migration::prelude::*;
 
-use super::cols::*;
+use crate::cols::*;
 
 pub async fn up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     create(

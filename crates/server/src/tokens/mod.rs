@@ -15,6 +15,7 @@ pub mod jwt;
 pub mod opaque;
 pub mod principal;
 pub mod refresh;
+mod scope_revoke;
 
 use axum::{
     Json,

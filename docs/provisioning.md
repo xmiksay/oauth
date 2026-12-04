@@ -19,8 +19,8 @@ oauth bootstrap [--tenant <slug> [--tenant-name <name>]]
 # make bootstrap [TENANT=… [TENANT_NAME=…]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
 ```
 
-Idempotent, migrates first, runs in one transaction holding the bootstrap
-advisory lock. At least one of `--admin-email` / `--provisioning-app`.
+Idempotent, migrates first, runs in one transaction holding the `bootstrap`
+named lock (a `locks` row). At least one of `--admin-email` / `--provisioning-app`.
 
 - Without `--tenant` it works on the system tenant (`SYSTEM_TENANT_SLUG`, default
   `system`; created when missing, its stored slug reconciled like `serve` does).
@@ -130,11 +130,12 @@ is pending it stops before any write and says to run `oauth serve` or
 `oauth bootstrap` first. Example: [examples/tenant.yaml](examples/tenant.yaml).
 
 **One transaction.** Everything runs in one database transaction holding a
-per-tenant advisory lock (concurrent applies of a tenant serialize): the file
+per-tenant named lock (`apply:<tenant id>`, a `locks` row; concurrent
+applies of a tenant serialize): the file
 applies completely or not at all. `--dry-run` runs exactly the same steps and
 rolls back, so its output is exactly what an apply would change. When the
 file lists a member group it then takes the tenant's group nesting lock
-(the advisory lock the management API's nesting writes take before any
+(the `group-nesting:` lock the management API's nesting writes take before any
 row lock, so it never deadlocks with them): cycle and depth checks see
 every committed nesting. Right after that it takes every identity
 provider of the tenant `FOR UPDATE` (in id order), before it touches any user: the global lock order is IdP → user, and

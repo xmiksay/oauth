@@ -10,7 +10,7 @@ use oauth_server::{
     db,
     serve::{self, Listeners},
 };
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::ConnectionTrait;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -49,8 +49,7 @@ async fn serves_before_migrating_and_turns_ready_after() {
     let pg = common::start_postgres().await;
     let conn = db::connect(&pg.url).await.unwrap();
     // Simulate another replica mid-migration.
-    let holder = conn.begin().await.unwrap();
-    common::advisory(&holder, "pg_advisory_lock").await;
+    let holder = common::hold_migration_lock(&conn).await;
 
     let (listeners, addr) = listeners().await;
     let shutdown = CancellationToken::new();
@@ -76,7 +75,6 @@ async fn serves_before_migrating_and_turns_ready_after() {
     assert_eq!(http_status(addr, "/healthz").await, 200);
     assert_eq!(http_status(addr, "/readyz").await, 503);
 
-    common::advisory(&holder, "pg_advisory_unlock").await;
     holder.commit().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         while http_status(addr, "/readyz").await != 200 {
