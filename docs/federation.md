@@ -169,7 +169,7 @@ or its `acr` equals the configured `mfa_acr`; `amr` is then
 ## Security model
 
 - **Round-trip state** (`federation_states`): `state` = 256 random bits,
-  stored as SHA-256; consumed with `DELETE … RETURNING` before anything else
+  stored as SHA-256; consumed (read, then a conditional `DELETE` by id: one winner) before anything else
   is checked (single use, also on failure); 10-minute expiry; bound to the
   browser's tx-binding cookie (and, for sign-in, to the login transaction
   at stage `password`). One live state per transaction / per user's link

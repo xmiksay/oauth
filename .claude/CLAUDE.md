@@ -367,7 +367,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   port, origin = `config.tenant_origin(slug)` exactly, UP + UV required,
   `attStmt` never trusted. Untrusted CBOR / JSON is size-bounded before
   parsing and must never panic. Challenges (`passkey::challenge`) are
-  consumed first, on their own statement, by one `DELETE … RETURNING`; the
+  consumed first, before anything else is verified (read, then a
+  conditional `DELETE` by id: only `rows_affected == 1` wins); the
   counter is re-checked in the UPDATE that stores it. A user without a
   password keeps their last passkey (`passkey::store::remove`, under the
   user's row lock). Sensitive `me` calls take `api::reauth::ReauthBody`

@@ -1148,7 +1148,7 @@ checksum = "e079f19b08ca6239f47f8ba8509c11cf3ea30095831f7fed61441475edd8c449"
 
 [[package]]
 name = "entity"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "sea-orm",
  "serde",
@@ -2299,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "migration"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "sea-orm-migration",
 ]
@@ -2453,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "oauth-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "argon2",

@@ -45,8 +45,9 @@ Synced passkeys that always report 0 stay valid.
 | `webauthn_challenges` | SHA-256 of the challenge (256 random bits, base64url), `purpose` register\|login\|reauth, `user_id` (register / reauth; set for login at the MFA step), `tx_id` (login only; FK `(tenant_id, tx_id)` → `login_transactions`), `expires_at` = 5 min; swept |
 | `users.webauthn_handle` | 32 random bytes, the WebAuthn user handle (the user id is never exposed); created at the first registration by a conditional UPDATE (no migration backfill, no pgcrypto) |
 
-A challenge is **single use**: it is consumed by one `DELETE … RETURNING`
-matching tenant, hash, purpose, expiry and scope (the login transaction,
+A challenge is **single use**: it is read, then consumed by a conditional `DELETE` by id
+(only the caller whose delete removed the row gets it; portable, no
+`RETURNING`) matching tenant, hash, purpose, expiry and scope (the login transaction,
 or the user), on its own statement before anything else is verified — a
 failed attempt burns it. Issuing a new challenge replaces the scope's
 previous one (one per login transaction, one per user and purpose), which
