@@ -204,7 +204,12 @@ async fn bootstrap_renames_with_the_flag() {
     );
 
     // Bootstrap alone (no `serve`) renames and rewrites the built-in SPAs.
-    bootstrap::run(&conn, &cfg, &opts()).await.unwrap();
+    let report = bootstrap::run(&conn, &cfg, &opts()).await.unwrap();
+    let json: serde_json::Value = serde_json::from_str(&report.render_json().unwrap()).unwrap();
+    assert_eq!(
+        json["warnings"][0],
+        "renamed the system tenant from `system` to `config`."
+    );
     let tenant = system(&conn).await;
     assert_eq!(tenant.slug, "config");
     assert_eq!(

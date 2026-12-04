@@ -5,7 +5,9 @@ use oauth_server::{
     bootstrap::{self, TenantOptions, provisioning},
     build_info,
     config::Config,
-    db, provision, serve, telegram,
+    db, provision,
+    serve::{self, LogTarget},
+    telegram,
 };
 
 #[derive(Parser)]
@@ -26,7 +28,8 @@ enum Command {
     /// Create a tenant (the system tenant, SYSTEM_TENANT_SLUG, unless
     /// --tenant), its first Global Admin
     /// and / or a provisioning app (idempotent; migrates first). Prints a
-    /// one-time password / client secret when one is issued.
+    /// one-time password / client secret when one is issued; with
+    /// `--output json` stdout carries one JSON object and logs go to stderr.
     #[command(group(ArgGroup::new("what").required(true).multiple(true)
         .args(["admin_email", "provisioning_app"])))]
     Bootstrap {
@@ -62,6 +65,10 @@ enum Command {
         /// not make) downgrading it or issuing it a secret.
         #[arg(long, requires = "provisioning_app")]
         adopt_app: bool,
+        /// `json`: print exactly one JSON object on stdout (logs on stderr);
+        /// nothing on stdout when bootstrap fails.
+        #[arg(long, value_enum, default_value_t = bootstrap::Output::Text)]
+        output: bootstrap::Output,
     },
     /// Apply a declarative tenant file (YAML) in one transaction: create /
     /// update what it declares, delete managed objects it no longer does.
@@ -106,9 +113,14 @@ async fn main() -> anyhow::Result<()> {
             provisioning_role,
             rotate_secret,
             adopt_app,
+            output,
         } => {
             let config = Config::from_env()?;
-            serve::init_tracing(config.log_format)?;
+            let logs = match output {
+                bootstrap::Output::Text => LogTarget::Stdout,
+                bootstrap::Output::Json => LogTarget::Stderr,
+            };
+            serve::init_tracing_to(config.log_format, logs)?;
             let db = db::connect(&config.database_url).await?;
             let opts = bootstrap::Options {
                 admin_email,
@@ -126,7 +138,11 @@ async fn main() -> anyhow::Result<()> {
                 }),
             };
             let report = bootstrap::run(&db, &config, &opts).await?;
-            println!("{}", report.render());
+            let text = match output {
+                bootstrap::Output::Text => report.render(),
+                bootstrap::Output::Json => report.render_json()?,
+            };
+            println!("{text}");
             Ok(())
         }
         Command::Apply { file, dry_run } => {
@@ -204,5 +220,8 @@ mod tests {
         ]);
         assert!(ok.is_ok());
         assert!(Cli::try_parse_from(["oauth", "apply", "-f", "t.yaml", "--dry-run"]).is_ok());
+        let json = ["oauth", "bootstrap", "--admin-email", "a@b.c", "--output"];
+        assert!(Cli::try_parse_from(json.iter().chain(&["json"])).is_ok());
+        assert!(Cli::try_parse_from(json.iter().chain(&["yaml"])).is_err());
     }
 }

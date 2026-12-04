@@ -15,7 +15,8 @@ The image runs `oauth serve` as uid 10001 (read-only root filesystem is fine;
 it writes nothing to disk). One-off commands use the same image:
 `oauth bootstrap --admin-email …` (first Global Admin, prints a one-time
 password; `--tenant` / `--provisioning-app` for a regular tenant and a
-client-credentials app), `oauth apply -f tenant.yaml` (declarative tenant
+client-credentials app; `--output json` for automation: one JSON object
+on stdout, [provisioning.md](provisioning.md#--output-json)), `oauth apply -f tenant.yaml` (declarative tenant
 state, [provisioning.md](provisioning.md)) and `oauth telegram set-webhook`
 (with Telegram).
 

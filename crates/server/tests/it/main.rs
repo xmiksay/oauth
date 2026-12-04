@@ -24,6 +24,7 @@ mod backchannel_logout;
 mod backchannel_races;
 mod backchannel_sessions;
 mod bootstrap;
+mod bootstrap_json;
 mod bootstrap_provisioning;
 mod bootstrap_provisioning_guard;
 mod client_auth_rate_limit;

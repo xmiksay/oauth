@@ -6,6 +6,7 @@ use anyhow::Context;
 use axum::Router;
 use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use crate::{
     app::{self, AppState},
@@ -15,9 +16,26 @@ use crate::{
 };
 
 pub fn init_tracing(format: LogFormat) -> anyhow::Result<()> {
+    init_tracing_to(format, LogTarget::Stdout)
+}
+
+/// Where logs go: `oauth bootstrap --output json` keeps stdout for its
+/// report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogTarget {
+    Stdout,
+    Stderr,
+}
+
+pub fn init_tracing_to(format: LogFormat, target: LogTarget) -> anyhow::Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,sqlx=warn"));
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(match target {
+            LogTarget::Stdout => BoxMakeWriter::new(std::io::stdout),
+            LogTarget::Stderr => BoxMakeWriter::new(std::io::stderr),
+        });
     match format {
         LogFormat::Text => builder.try_init(),
         LogFormat::Json => builder.json().try_init(),

@@ -15,7 +15,8 @@ let a Kubernetes Job or CI pipeline set up a tenant without a manual UI step:
 oauth bootstrap [--tenant <slug> [--tenant-name <name>]]
                 [--admin-email <email> [--display-name <name>] [--reset-password]]
                 [--provisioning-app <client_id> [--provisioning-role read|read-write] [--rotate-secret] [--adopt-app]]
-# make bootstrap [TENANT=… [TENANT_NAME=…]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]]
+                [--output text|json]
+# make bootstrap [TENANT=… [TENANT_NAME=…]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
 ```
 
 Idempotent, migrates first, runs in one transaction holding the bootstrap
@@ -77,6 +78,43 @@ advisory lock. At least one of `--admin-email` / `--provisioning-app`.
 Its audit events have `actor_type: system`: `tenant.create` (in the new
 tenant's own log), `application.create`, `application.secret_add` and
 `app_role_assignment.create` / `app_role_assignment.delete`.
+
+### `--output json`
+
+The default (`text`) prints human-readable lines on stdout. For automation,
+`--output json` prints **exactly one JSON object, on one line**, on stdout
+and nothing else; every log line (migrations included) goes to stderr. On
+any failure the exit status is non-zero, the error is on stderr and stdout
+is **empty**: treat a non-zero exit as "no object" — and, when a secret may
+have been issued, as "no secret" (nothing was committed: bootstrap runs in
+one transaction).
+
+```json
+{"tenant":{"slug":"contoso","outcome":"created"},"admin":{"email":"root@example.com","outcome":"created","disabled":false,"one_time_password":"…"},"provisioning":{"client_id":"ci","outcome":"created","role":"Directory.ReadWrite.All","role_assigned":true,"client_secret":"…"},"warnings":[]}
+```
+
+- `tenant`: always; `slug`, `outcome` `created` | `existing`.
+- `admin`: only with `--admin-email`; `outcome` `created` | `password_reset` |
+  `existing`, `disabled`, and `one_time_password` only when one was issued.
+- `provisioning`: only with `--provisioning-app`; `client_id`, `outcome`
+  `created` | `existing` | `adopted` (with `--adopt-app`; then `takeover`:
+  `no_role` | `upgrade` | `downgrade` | `rotate_secret`), `role`,
+  `role_assigned` (assigned by this run), `role_removed` (the other role,
+  only when this run removed it) and `client_secret` only when one was
+  issued (created, or `--rotate-secret`).
+- `warnings`: always (possibly empty); the text of every `WARNING:` line of
+  the text output, without the prefix, preceded by a system tenant rename
+  (`SYSTEM_TENANT_RENAME=1`), which the text output only logs.
+
+A field that doesn't apply is **absent**, never `null`. The secrets appear
+only in this object, never in the logs.
+
+```sh
+out=$(oauth bootstrap --tenant contoso --provisioning-app ci --output json) || exit 1
+secret=$(printf '%s' "$out" | jq -er '.provisioning.client_secret // empty')
+printf '%s' "$out" | jq -r '.warnings[]' >&2
+[ -n "$secret" ] && kubectl create secret generic ci-client --from-literal=secret="$secret"
+```
 
 ## `oauth apply`
 

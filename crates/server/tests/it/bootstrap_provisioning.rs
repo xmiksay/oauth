@@ -92,6 +92,7 @@ async fn provisioning_app_calls_the_api_with_its_one_time_secret() {
         !bootstrap::Report {
             tenant_slug: "contoso".into(),
             tenant_created: false,
+            system_tenant_renamed: None,
             admin: None,
             provisioning: Some(again),
         }

@@ -74,12 +74,14 @@ web-build: ## Build the SPA into web/dist
 docker: ## Build the container image ($(IMAGE)), stamped with the checkout's commit
 	docker build --build-arg GIT_SHA="$$(git rev-parse HEAD 2>/dev/null)" -t $(IMAGE) .
 
-bootstrap: ## Tenant + Global Admin / provisioning app (idempotent): make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read] [ROTATE=1] [ADOPT=1]]
-	@[ -n "$(ADMIN_EMAIL)$(PROVISIONING_APP)" ] || { echo "usage: make bootstrap ADMIN_EMAIL=you@example.com [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name]] [PROVISIONING_APP=client-id [PROVISIONING_ROLE=read|read-write] [ROTATE=1] [ADOPT=1]]" >&2; exit 1; }
-	$(DOTENV) cargo run -- bootstrap $(if $(ADMIN_EMAIL),--admin-email "$(ADMIN_EMAIL)") $(if $(DISPLAY_NAME),--display-name "$(DISPLAY_NAME)") \
+# OUTPUT=json: no command echo, so stdout carries only the JSON object.
+bootstrap: ## Tenant + Global Admin / provisioning app (idempotent): make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
+	@[ -n "$(ADMIN_EMAIL)$(PROVISIONING_APP)" ] || { echo "usage: make bootstrap ADMIN_EMAIL=you@example.com [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name]] [PROVISIONING_APP=client-id [PROVISIONING_ROLE=read|read-write] [ROTATE=1] [ADOPT=1]] [OUTPUT=text|json]" >&2; exit 1; }
+	$(if $(filter json,$(OUTPUT)),@)$(DOTENV) cargo run -- bootstrap $(if $(ADMIN_EMAIL),--admin-email "$(ADMIN_EMAIL)") $(if $(DISPLAY_NAME),--display-name "$(DISPLAY_NAME)") \
 	  $(if $(RESET),--reset-password) $(if $(TENANT),--tenant "$(TENANT)") $(if $(TENANT_NAME),--tenant-name "$(TENANT_NAME)") \
 	  $(if $(PROVISIONING_APP),--provisioning-app "$(PROVISIONING_APP)") \
-	  $(if $(PROVISIONING_ROLE),--provisioning-role "$(PROVISIONING_ROLE)") $(if $(ROTATE),--rotate-secret) $(if $(ADOPT),--adopt-app)
+	  $(if $(PROVISIONING_ROLE),--provisioning-role "$(PROVISIONING_ROLE)") $(if $(ROTATE),--rotate-secret) $(if $(ADOPT),--adopt-app) \
+	  $(if $(OUTPUT),--output "$(OUTPUT)")
 
 apply: ## Apply a declarative tenant file (loads .env): make apply FILE=tenant.yaml [DRY_RUN=1]
 	@[ -n "$(FILE)" ] || { echo "usage: make apply FILE=tenant.yaml [DRY_RUN=1]" >&2; exit 1; }

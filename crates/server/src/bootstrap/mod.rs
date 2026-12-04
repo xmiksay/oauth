@@ -2,6 +2,7 @@
 //! `SYSTEM_TENANT_SLUG`, or a regular one with `--tenant`), a Global Admin in it and / or a provisioning app
 //! ([`provisioning`]). Safe to re-run (e.g. from every deploy).
 
+mod json;
 pub mod provisioning;
 mod render;
 pub mod takeover;
@@ -78,10 +79,28 @@ pub struct Admin {
     pub disabled: bool,
 }
 
+/// How `oauth bootstrap` prints its [`Report`] on stdout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Output {
+    /// Human-readable lines ([`Report::render`]).
+    #[default]
+    Text,
+    /// One JSON object ([`Report::render_json`]); logs go to stderr.
+    Json,
+}
+
+/// `SYSTEM_TENANT_RENAME=1` renamed the system tenant during this run.
+#[derive(Debug)]
+pub struct Rename {
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Debug)]
 pub struct Report {
     pub tenant_slug: String,
     pub tenant_created: bool,
+    pub system_tenant_renamed: Option<Rename>,
     pub admin: Option<Admin>,
     pub provisioning: Option<provisioning::Outcome>,
 }
@@ -91,19 +110,20 @@ impl Report {
     /// client secret when one was issued — never logged or stored in
     /// plaintext.
     pub fn render(&self) -> String {
-        let slug = &self.tenant_slug;
-        let mut out = vec![if self.tenant_created {
-            format!("Created tenant `{slug}`.")
-        } else {
-            format!("Tenant `{slug}` already exists.")
-        }];
-        if let Some(admin) = &self.admin {
-            render::admin(&mut out, admin);
-        }
-        if let Some(p) = &self.provisioning {
-            render::provisioning(&mut out, p);
-        }
-        out.join("\n")
+        let lines: Vec<String> = render::lines(self)
+            .into_iter()
+            .map(|line| match line {
+                render::Line::Info(text) => text,
+                render::Line::Warning(text) => format!("WARNING: {text}"),
+            })
+            .collect();
+        lines.join("\n")
+    }
+
+    /// `--output json`: one line of JSON (docs/provisioning.md), carrying
+    /// the secrets [`Self::render`] would print.
+    pub fn render_json(&self) -> anyhow::Result<String> {
+        json::render(self)
     }
 }
 
@@ -131,9 +151,13 @@ pub async fn run(
     // Same rule as `serve`: a stored system tenant under another slug is
     // refused, or renamed with SYSTEM_TENANT_RENAME=1.
     let outcome = directory::reconcile_system_slug(&txn, config, SlugVia::Bootstrap).await?;
-    if let SlugOutcome::Renamed { .. } = outcome {
-        builtin_apps::reconcile_all(&txn, config).await?;
-    }
+    let system_tenant_renamed = match outcome {
+        SlugOutcome::Renamed { from, to } => {
+            builtin_apps::reconcile_all(&txn, config).await?;
+            Some(Rename { from, to })
+        }
+        SlugOutcome::Unchanged => None,
+    };
     let (tenant, tenant_created) = ensure_tenant(&txn, config, opts.tenant.as_ref()).await?;
     let admin = match &opts.admin_email {
         Some(email) => Some(ensure_admin(&txn, config, &tenant, email, opts).await?),
@@ -148,6 +172,7 @@ pub async fn run(
     Ok(Report {
         tenant_slug: tenant.slug,
         tenant_created,
+        system_tenant_renamed,
         admin,
         provisioning,
     })
@@ -258,6 +283,7 @@ mod tests {
         Report {
             tenant_slug: "system".into(),
             tenant_created: false,
+            system_tenant_renamed: None,
             admin: Some(Admin {
                 email: "root@example.com".into(),
                 outcome,
