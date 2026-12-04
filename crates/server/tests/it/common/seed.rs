@@ -20,10 +20,8 @@ where
     A: sea_orm::ActiveModelTrait + sea_orm::ActiveModelBehavior + Send,
     <A::Entity as EntityTrait>::Model: sea_orm::IntoActiveModel<A>,
 {
-    A::Entity::insert(row)
-        .exec_with_returning(db)
-        .await
-        .expect("insert")
+    // `ActiveModel::insert`, which runs `before_save` (normalized keys).
+    row.insert(db).await.expect("insert")
 }
 
 pub async fn add_app(
@@ -44,8 +42,9 @@ pub async fn add_app(
             display_name: Set(format!("{client_id} app")),
             client_type: Set(client_type),
             builtin: Set(false),
-            redirect_uris: Set(vec![WEB_CB.into(), SPA_CB.into()]),
-            post_logout_redirect_uris: Set(vec![WEB_BYE.into()]),
+            redirect_uris: Set(vec![WEB_CB.into(), SPA_CB.into()].into()),
+            post_logout_redirect_uris: Set(vec![WEB_BYE.into()].into()),
+            web_origins: Set(Vec::new().into()),
             identifier_uri: Set(identifier_uri.map(str::to_owned)),
             access_token_format: Set(format),
             signing_alg: Set(alg),
@@ -91,7 +90,7 @@ pub async fn add_role(
             value: Set(value.into()),
             display_name: Set(value.into()),
             description: Set(String::new()),
-            allowed_member_types: Set(vec![member.into()]),
+            allowed_member_types: Set(vec![member.into()].into()),
             ..Default::default()
         },
     )

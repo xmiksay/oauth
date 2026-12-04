@@ -188,6 +188,9 @@ async fn release_keeps_a_membership_a_mapping_took_over_after_apply_read_it() {
         name: Set("Late".into()),
         issuer: Set("https://login.late.example".into()),
         client_id: Set("oauth-late".into()),
+        scopes: Set(vec!["openid".to_owned()].into()),
+        email_domains: Set(Vec::new().into()),
+        allowed_tenants: Set(Vec::new().into()),
         ..Default::default()
     };
     let late = late.insert(&sign_in).await.unwrap();
@@ -329,6 +332,9 @@ async fn apply_stops_on_a_declared_idp_created_after_it_locked_the_tenants_idps(
         name: Set("Upstream".into()),
         issuer: Set("https://login.upstream.example".into()),
         client_id: Set("oauth-upstream".into()),
+        scopes: Set(vec!["openid".to_owned()].into()),
+        email_domains: Set(Vec::new().into()),
+        allowed_tenants: Set(Vec::new().into()),
         ..Default::default()
     }
     .insert(&admin)

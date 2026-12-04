@@ -231,6 +231,15 @@ mod tests {
             ["9188040d-6c67-4c5b-b112-36a304b66dad"]
         );
         assert!(allowed_tenants(&strings(&["organizations"])).is_err());
+        // At most 50 directories (the schema no longer counts them).
+        let tids: Vec<String> = (0..51)
+            .map(|n| format!("00000000-0000-0000-0000-{n:012x}"))
+            .collect();
+        assert!(allowed_tenants(&tids[..50]).is_ok());
+        assert!(allowed_tenants(&tids).is_err());
+        // A DNS name: at most 253 characters.
+        let long = format!("{}.com", vec!["a".repeat(63); 4].join("."));
+        assert!(long.len() > 253 && hosted_domain(&long).is_err());
         assert_eq!(kind("entra").unwrap(), IdpKind::Entra);
         assert!(kind("saml").is_err());
     }
@@ -244,6 +253,11 @@ mod tests {
         assert_eq!(name("  Contoso SSO ").unwrap(), "Contoso SSO");
         assert!(name("").is_err());
         assert!(name(&"x".repeat(65)).is_err());
+        assert!(name(&"x".repeat(64)).is_ok());
+        assert!(client_id(&"x".repeat(512)).is_ok());
+        assert!(client_id(&"x".repeat(513)).is_err());
+        assert!(mfa_acr(&"x".repeat(256)).is_ok());
+        assert!(mfa_acr(&"x".repeat(257)).is_err());
         assert_eq!(client_secret(" s ").unwrap(), " s ");
         assert!(client_secret("a\nb").is_err());
     }

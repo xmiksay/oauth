@@ -211,7 +211,7 @@ async fn authorization_code(
     let refresh = oidc.iter().any(|s| s == "offline_access").then(|| Refresh {
         family_id: Uuid::now_v7(),
         expires_at: now + Duration::seconds(i64::from(client.refresh_token_ttl_secs)),
-        scopes: row.scopes.clone(),
+        scopes: row.scopes.to_vec(),
         resource_app_id: row.resource_application_id,
     });
     // Consume and issue in ONE transaction: a concurrent redemption blocks

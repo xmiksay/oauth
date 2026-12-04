@@ -37,6 +37,7 @@ async fn a_regular_tenant_on_a_retired_slug_is_refused() {
     retired_tenant_slugs::Entity::insert(retired_tenant_slugs::ActiveModel {
         slug: Set("legacy".into()),
         tenant_id: Set(system.id),
+        system_slot: Set(true),
         ..Default::default()
     })
     .exec(&conn)
@@ -96,6 +97,7 @@ async fn bootstrap_does_not_create_a_tenant_on_a_retired_slug() {
     retired_tenant_slugs::Entity::insert(retired_tenant_slugs::ActiveModel {
         slug: Set("oldsys".into()),
         tenant_id: Set(system.id),
+        system_slot: Set(true),
         ..Default::default()
     })
     .exec(&conn)

@@ -55,7 +55,7 @@ pub const RESERVED_SLUGS: &[&str] = &[
     DEFAULT_SYSTEM_TENANT_SLUG,
 ];
 
-/// Checks the shape `^[a-z0-9][a-z0-9-]{1,62}$` (mirrored by a DB CHECK).
+/// Checks the shape `^[a-z0-9][a-z0-9-]{1,62}$` (the schema keeps no regex CHECK).
 /// Used as the cheap pre-check before any slug lookup.
 pub fn validate_format(slug: &str) -> Result<(), DirectoryError> {
     let mut chars = slug.chars();
@@ -74,7 +74,7 @@ pub fn validate_format(slug: &str) -> Result<(), DirectoryError> {
 }
 
 /// Full validation for user-chosen (regular tenant) slugs: format, DNS label
-/// rules the DB CHECK predates, and reserved names — including
+/// rules newer than the shape, and reserved names — including
 /// `system_slug`, the configured slug of the system tenant. Retired system
 /// slugs live in the database: `super::ensure_slug_not_retired` checks those.
 pub fn validate(slug: &str, system_slug: &str) -> Result<(), DirectoryError> {

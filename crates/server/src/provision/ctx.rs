@@ -7,7 +7,7 @@ use anyhow::Context;
 use entity::{applications, consent_grants, enums::Outcome, groups, users};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, ModelTrait, QueryFilter,
-    sea_query::{Expr, ExprTrait, Func, PostgresQueryBuilder, QueryBuilder},
+    sea_query::{PostgresQueryBuilder, QueryBuilder},
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -126,10 +126,7 @@ impl Ctx {
     ) -> anyhow::Result<Option<groups::Model>> {
         groups::Entity::find()
             .filter(groups::Column::TenantId.eq(self.tenant_id))
-            .filter(
-                Expr::expr(Func::lower(Expr::col(groups::Column::DisplayName)))
-                    .eq(Func::lower(Expr::val(name.trim()))),
-            )
+            .filter(groups::Column::DisplayNameKey.eq(entity::fold::key(name.trim())))
             .one(conn)
             .await
             .context("looking up group")
@@ -161,13 +158,32 @@ where
             |field| match <M::Entity as EntityTrait>::Column::from_str(field) {
                 Ok(col) => format!(
                     "{field}: {} -> {}",
-                    PostgresQueryBuilder.value_to_string(&old.get(col)),
-                    PostgresQueryBuilder.value_to_string(&new.get(col)),
+                    render(&old.get(col)),
+                    render(&new.get(col)),
                 ),
                 Err(_) => format!("{field}: set"),
             },
         )
         .collect()
+}
+
+/// A value as the diff shows it: SQL literal syntax, with a string list
+/// (stored as a JSON array) as `ARRAY ['a','b']`.
+fn render(value: &sea_orm::Value) -> String {
+    if let sea_orm::Value::Json(Some(json)) = value
+        && let Value::Array(items) = json.as_ref()
+        && let Some(items) = items
+            .iter()
+            .map(|item| item.as_str())
+            .collect::<Option<Vec<_>>>()
+    {
+        let items: Vec<String> = items
+            .into_iter()
+            .map(|s| PostgresQueryBuilder.value_to_string(&s.into()))
+            .collect();
+        return format!("ARRAY [{}]", items.join(","));
+    }
+    PostgresQueryBuilder.value_to_string(value)
 }
 
 /// `~ label: a, b` (+ `adopted` when apply took over an existing row; a
@@ -210,6 +226,7 @@ mod tests {
             display_name: name.to_owned(),
             description: description.map(str::to_owned),
             managed: true,
+            display_name_key: entity::fold::key(name),
             created_at: now,
             updated_at: now,
         }
@@ -235,5 +252,16 @@ mod tests {
             diff(&g, &g, &["client_secret"]),
             strings(&["client_secret: set"])
         );
+    }
+
+    #[test]
+    fn string_lists_render_as_arrays() {
+        let list = |v: &[&str]| sea_orm::Value::from(entity::StringList(strings(v)));
+        assert_eq!(
+            render(&list(&["openid", "it's"])),
+            r"ARRAY ['openid',E'it\'s']"
+        );
+        assert_eq!(render(&list(&[])), "ARRAY []");
+        assert_eq!(render(&sea_orm::Value::from("x")), "'x'");
     }
 }

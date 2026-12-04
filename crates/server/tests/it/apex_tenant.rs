@@ -313,7 +313,10 @@ async fn startup_requires_an_enabled_regular_apex_tenant() {
     let admin_uris = || async {
         let app =
             common::mgmt::app_by_client_id(&f.db, f.tenant.id, builtin_apps::ADMIN_PORTAL).await;
-        (app.redirect_uris, app.post_logout_redirect_uris)
+        (
+            app.redirect_uris.into_vec(),
+            app.post_logout_redirect_uris.into_vec(),
+        )
     };
     db::migrate_and_reconcile(&f.db, &with_apex(T))
         .await

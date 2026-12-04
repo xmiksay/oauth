@@ -281,6 +281,7 @@ async fn email_change_applies_on_verification_and_notifies_the_old_address() {
             .len(),
         1
     );
+    common::keys::assert_normalized(&f.db).await;
 }
 
 #[tokio::test]

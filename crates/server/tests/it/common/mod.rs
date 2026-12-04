@@ -9,6 +9,7 @@ pub mod federation;
 pub mod flow;
 pub mod github;
 pub mod groups;
+pub mod keys;
 pub mod mail;
 pub mod mgmt;
 pub mod mrrt;

@@ -101,7 +101,7 @@ pub async fn submit(
     let user = directory::find_user_by_email(conn, tenant.id, &body.email).await?;
     let account = match &user {
         Some(user) => rate_limit::user_key(user.id),
-        None => rate_limit::email_key(conn, &body.email).await?,
+        None => rate_limit::email_key(&body.email),
     };
     limit(&ctx, &account).await?;
     if !check_password(user.as_ref(), &body.password).await? {
@@ -140,7 +140,7 @@ pub async fn submit(
     };
     super::federation_pending::check(&ctx, &tx, &user).await?;
     tx.row.user_id = Some(user.id);
-    tx.row.amr = vec!["pwd".to_owned()];
+    tx.row.amr = vec!["pwd".to_owned()].into();
     tx.row.auth_time = Some(Utc::now().fixed_offset());
     proceed(&ctx, tx, stage, next, &user).await
 }

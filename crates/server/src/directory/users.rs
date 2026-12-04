@@ -7,9 +7,10 @@ use entity::{
     users,
 };
 use sea_orm::{
+    ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement,
-    sea_query::{Expr, ExprTrait, Func, OnConflict},
+    sea_query::{Expr, OnConflict},
 };
 use uuid::Uuid;
 
@@ -78,24 +79,22 @@ pub async fn create_user(
         disabled: Set(new.disabled),
         ..Default::default()
     };
-    users::Entity::insert(row)
-        .exec_with_returning(conn)
-        .await
-        .map_err(|err| {
-            if violates_unique(&err, "users_tenant_email") {
-                DirectoryError::EmailTaken(email)
-            } else if violates_foreign_key(&err) {
-                DirectoryError::NotFound
-            } else {
-                anyhow::Error::new(err).context("inserting user").into()
-            }
-        })
+    // `ActiveModel::insert` (not `Entity::insert`): it runs `before_save`,
+    // which fills `email_key`.
+    row.insert(conn).await.map_err(|err| {
+        if violates_unique(&err, "users_tenant_email") {
+            DirectoryError::EmailTaken(email)
+        } else if violates_foreign_key(&err) {
+            DirectoryError::NotFound
+        } else {
+            anyhow::Error::new(err).context("inserting user").into()
+        }
+    })
 }
 
-/// Case-insensitive lookup. Both sides go through Postgres `lower()` — the
-/// same function as the `lower(email)` unique index — so lookup and
-/// uniqueness agree even where Rust's and the DB locale's case folding
-/// differ (non-ASCII).
+/// Case-insensitive lookup on `email_key`: the same `entity::fold::key` the
+/// entity stores (and its UNIQUE key compares), so lookup and uniqueness
+/// always agree.
 pub async fn find_user_by_email(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -108,10 +107,7 @@ pub async fn find_user_by_email(
     }
     users::Entity::find()
         .filter(users::Column::TenantId.eq(tenant_id))
-        .filter(
-            Expr::expr(Func::lower(Expr::col(users::Column::Email)))
-                .eq(Func::lower(Expr::val(email.trim()))),
-        )
+        .filter(users::Column::EmailKey.eq(entity::fold::key(email.trim())))
         .one(conn)
         .await
         .context("looking up user by email")
@@ -296,6 +292,9 @@ mod tests {
             assert!(normalize_email(bad).is_err(), "{bad} accepted");
         }
         assert!(normalize_email(&format!("{}@x.io", "a".repeat(250))).is_err());
+        // The bounds the schema used to check (3–254), exactly.
+        assert!(normalize_email(&format!("{}@x.io", "a".repeat(249))).is_ok());
+        assert!(normalize_email("a@b").is_ok());
     }
 
     #[test]

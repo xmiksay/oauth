@@ -131,7 +131,10 @@ pub fn apply(
         );
     }
     if let Some(raw) = &body.scopes {
-        mark(set_changed(&mut row.scopes, v::scopes(raw)?), "scopes");
+        mark(
+            set_changed(&mut row.scopes, v::scopes(raw)?.into()),
+            "scopes",
+        );
     }
     if let Some(raw) = &body.policy {
         mark(set_changed(&mut row.policy, v::policy(raw)?), "policy");
@@ -148,7 +151,7 @@ pub fn apply(
     }
     if let Some(raw) = &body.email_domains {
         mark(
-            set_changed(&mut row.email_domains, v::email_domains(raw)?),
+            set_changed(&mut row.email_domains, v::email_domains(raw)?.into()),
             "email_domains",
         );
     }
@@ -158,7 +161,7 @@ pub fn apply(
     }
     if let Some(raw) = &body.allowed_tenants {
         mark(
-            set_changed(&mut row.allowed_tenants, v::allowed_tenants(raw)?),
+            set_changed(&mut row.allowed_tenants, v::allowed_tenants(raw)?.into()),
             "allowed_tenants",
         );
     }

@@ -86,8 +86,8 @@ pub fn audience(app: &applications::Model) -> String {
 
 /// Finds the resource app a scope prefix / audience names: an exact
 /// `identifier_uri` match first, then `api://{client_id}`. Unambiguous
-/// because the schema only lets an app claim `api://X` when X is its own
-/// client id (`applications_api_uri_is_own_client_id`).
+/// because an app may only claim `api://X` when X is its own client id
+/// (`api::validate::identifier_uri`).
 pub async fn find_resource(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

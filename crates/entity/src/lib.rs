@@ -4,6 +4,10 @@
 pub use sea_orm;
 
 pub mod enums;
+pub mod fold;
+mod string_list;
+
+pub use string_list::StringList;
 
 pub mod app_required_permissions;
 pub mod app_role_assignments;
@@ -75,6 +79,7 @@ mod tests {
                     first_device_at: None,
                     webauthn_handle: Some(bytes.clone()),
                     managed: false,
+                    email_key: "a@b.c".into(),
                     created_at: now(),
                     updated_at: now(),
                 }
@@ -130,6 +135,7 @@ mod tests {
                     activated_at: None,
                     retired_at: None,
                     expires_at: None,
+                    slot: None,
                 }
             ),
             format!(
@@ -230,13 +236,13 @@ mod tests {
                     client_id: "c".into(),
                     client_secret_sealed: Some(bytes.clone()),
                     client_auth: enums::IdpClientAuth::Post,
-                    scopes: vec![],
+                    scopes: StringList::default(),
                     policy: enums::IdpPolicy::LinkOnly,
                     trust_upstream_mfa: false,
                     mfa_acr: None,
-                    email_domains: vec![],
+                    email_domains: StringList::default(),
                     hosted_domain: None,
-                    allowed_tenants: vec![],
+                    allowed_tenants: StringList::default(),
                     trust_upstream_email: false,
                     generation: 1,
                     managed: false,
@@ -271,11 +277,11 @@ mod tests {
                     application_id: id,
                     device_code_hash: bytes.clone(),
                     user_code_hash: bytes.clone(),
-                    scopes: vec![],
+                    scopes: StringList::default(),
                     resource_application_id: None,
                     status: enums::DeviceStatus::Pending,
                     user_id: None,
-                    amr: vec![],
+                    amr: StringList::default(),
                     auth_time: None,
                     approved_session_id: None,
                     interval_secs: 5,

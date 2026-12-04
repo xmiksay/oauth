@@ -139,7 +139,8 @@ async fn admin_consent_required_blocks_until_granted() {
         client_application_id: Set(f.web.id),
         resource_application_id: Set(f.orders.id),
         user_id: Set(None),
-        scopes: Set(vec!["Orders.Manage".into()]),
+        scopes: Set(vec!["Orders.Manage".into()].into()),
+        admin_grant: Set(Some(true)),
         ..Default::default()
     })
     .exec_without_returning(&f.db)

@@ -197,6 +197,12 @@ mod tests {
     }
 
     #[test]
+    fn usernames_are_1_to_64_word_characters() {
+        assert!(username_ok("a") && username_ok(&"a".repeat(64)));
+        assert!(!username_ok("") && !username_ok(&"a".repeat(65)));
+    }
+
+    #[test]
     fn odd_usernames_are_dropped() {
         let body = json!({ "message": {
             "chat": { "id": 1, "type": "private" },

@@ -5,10 +5,8 @@ use std::collections::BTreeSet;
 use anyhow::Context;
 use entity::{group_members, groups, users};
 use sea_orm::{
-    ActiveModelTrait,
-    ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::{Expr, ExprTrait, Func, LockType},
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, sea_query::LockType,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -57,13 +55,13 @@ pub async fn lock_referenced(
     cx: &Ctx,
     names: &BTreeSet<&str>,
 ) -> anyhow::Result<()> {
-    let lowered = refs::lowered(names);
-    if lowered.is_empty() {
+    let keys = refs::keys(names);
+    if keys.is_empty() {
         return Ok(());
     }
     groups::Entity::find()
         .filter(groups::Column::TenantId.eq(cx.tenant_id))
-        .filter(Expr::expr(Func::lower(Expr::col(groups::Column::DisplayName))).is_in(lowered))
+        .filter(groups::Column::DisplayNameKey.is_in(keys))
         .order_by_asc(groups::Column::Id)
         .lock(LockType::KeyShare)
         .all(conn)
@@ -88,8 +86,9 @@ async fn upsert(
             managed: Set(true),
             ..Default::default()
         };
-        let group = groups::Entity::insert(row)
-            .exec_with_returning(conn)
+        // `ActiveModel::insert` runs `before_save` (`display_name_key`).
+        let group = row
+            .insert(conn)
             .await
             .map_err(|err| conflict_on_unique(err, NAME_TAKEN))?;
         cx.kept.insert(group.id);

@@ -55,6 +55,7 @@ async fn jit_creates_a_verified_user_once() {
     let (_, location) = fed.sign_in(&mut fed.f.browser(), &idp).await;
     assert_eq!(fed.amr(&location).await, ["fed"]);
     assert_eq!(identities_of(&fed, user.id).await.len(), 1);
+    common::keys::assert_normalized(&fed.f.db).await;
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ pub mod user_code;
 
 use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
-use entity::{device_authorizations, enums::DeviceStatus};
+use entity::{StringList, device_authorizations, enums::DeviceStatus};
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Statement,
@@ -60,9 +60,10 @@ pub async fn issue(conn: &impl ConnectionTrait, new: NewDevice) -> anyhow::Resul
             application_id: Set(new.client_app_id),
             device_code_hash: Set(secret::hash(&device_code)),
             user_code_hash: Set(user_code::hash(&code)),
-            scopes: Set(new.scopes.clone()),
+            scopes: Set(new.scopes.clone().into()),
             resource_application_id: Set(new.resource_app_id),
             status: Set(DeviceStatus::Pending),
+            amr: Set(Vec::new().into()),
             interval_secs: Set(INTERVAL_SECS),
             expires_at: Set(now + Duration::seconds(TTL_SECS)),
             ..Default::default()
@@ -159,7 +160,7 @@ pub async fn decide(
         } => update
             .col_expr(Column::Status, Expr::value(DeviceStatus::Approved))
             .col_expr(Column::ApprovedSessionId, Expr::value(session_id))
-            .col_expr(Column::Amr, Expr::value(amr.to_vec()))
+            .col_expr(Column::Amr, Expr::value(StringList::from(amr)))
             .col_expr(Column::AuthTime, Expr::value(auth_time)),
         Decision::Deny => update.col_expr(Column::Status, Expr::value(DeviceStatus::Denied)),
     };
@@ -194,8 +195,9 @@ pub async fn drop_pending(
 
 /// Locks the approving session `FOR KEY SHARE` (so a sign-out or revocation
 /// waits for a redemption that already holds it) and returns whether it is
-/// still live. Lock order user → session → request: deleting the session
-/// locks it and then, through the FK's `SET NULL`, the request row.
+/// still live. `approved_session_id` is a plain column (no FK): a session
+/// that ended is simply not found here, which is what refuses redemption.
+/// Lock order user → session → request.
 pub async fn lock_approving_session(
     conn: &impl ConnectionTrait,
     tenant_id: Uuid,

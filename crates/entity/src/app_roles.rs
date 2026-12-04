@@ -2,6 +2,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "app_roles")]
 pub struct Model {
@@ -13,7 +15,7 @@ pub struct Model {
     pub display_name: String,
     pub description: String,
     /// Subset of [`crate::enums::member_type`] values.
-    pub allowed_member_types: Vec<String>,
+    pub allowed_member_types: StringList,
     /// Created or adopted by `oauth apply`, which may delete it.
     pub managed: bool,
     pub created_at: DateTimeWithTimeZone,

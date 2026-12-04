@@ -2,6 +2,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 // Debug is hand-written so secret material never reaches logs via `{:?}`.
 #[derive(Clone, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "sessions")]
@@ -15,7 +17,7 @@ pub struct Model {
     #[sea_orm(unique)]
     pub token_hash: Vec<u8>,
     /// RFC 8176 authentication method references.
-    pub amr: Vec<String>,
+    pub amr: StringList,
     pub auth_time: DateTimeWithTimeZone,
     pub ip: Option<String>,
     pub user_agent: Option<String>,

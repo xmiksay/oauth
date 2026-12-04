@@ -55,8 +55,7 @@ pub async fn request(
         return Err(AuthnError::Invalid("not a valid email address".into()));
     }
     let ctx = Ctx::new(&state, &tenant, ip, &headers);
-    let conn = &state.db;
-    let lowered = rate_limit::lowered_email(conn, &body.email).await?;
+    let lowered = rate_limit::lowered_email(&body.email);
     limit(
         &ctx,
         &[

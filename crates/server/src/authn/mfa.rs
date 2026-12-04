@@ -66,7 +66,7 @@ async fn second_factor(
     }
     // RFC 8176: first factor + one-time code = multi-factor. Recovery codes
     // and Telegram codes are one-time passwords too.
-    tx.row.amr = tx::with_second_factor(&tx.row.amr, "otp");
+    tx.row.amr = tx::with_second_factor(&tx.row.amr, "otp").into();
     let next = user
         .must_change_password
         .then_some(LoginStage::ChangePassword);

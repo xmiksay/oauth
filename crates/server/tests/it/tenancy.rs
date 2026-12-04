@@ -246,10 +246,11 @@ async fn reconcile_points_builtin_spas_at_the_current_origin() {
     let f = Fixture::new().await;
     // Rows as M1a stored them (path-based), plus a custom app that must stay.
     f.db.execute_unprepared(
-        "UPDATE applications SET redirect_uris = ARRAY['https://id.example.test/contoso/admin/callback'], \
-           post_logout_redirect_uris = ARRAY['https://id.example.test/contoso/admin'] \
+        "UPDATE applications SET \
+           redirect_uris = '[\"https://id.example.test/contoso/admin/callback\"]', \
+           post_logout_redirect_uris = '[\"https://id.example.test/contoso/admin\"]' \
          WHERE builtin AND client_id = 'admin-portal'; \
-         UPDATE applications SET redirect_uris = ARRAY['https://custom.example/cb'] \
+         UPDATE applications SET redirect_uris = '[\"https://custom.example/cb\"]' \
          WHERE client_id = 'spa-app'",
     )
     .await

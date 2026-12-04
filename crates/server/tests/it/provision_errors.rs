@@ -305,9 +305,10 @@ async fn an_unmigrated_database_is_refused_before_any_write() {
     assert!(err.contains("no schema yet"), "{err}");
 
     oauth_server::db::migrate(&db).await.unwrap();
-    db.execute_unprepared(
-        "DELETE FROM seaql_migrations WHERE version = 'm20261122_000022_provisioning'",
-    )
+    db.execute_unprepared(&format!(
+        "DELETE FROM seaql_migrations WHERE version = '{}'",
+        migration::BASELINE
+    ))
     .await
     .unwrap();
     let err = dry_run_error(&db, &config).await;

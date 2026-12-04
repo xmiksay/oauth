@@ -63,7 +63,8 @@ async fn group_names_are_unique_per_tenant_case_insensitively() {
     // Other tenants may reuse the name.
     f.db.execute_unprepared(&format!(
         "INSERT INTO tenants (id, slug, display_name) VALUES ('{t}', 'fabrikam', 'F');
-         INSERT INTO groups (id, tenant_id, display_name) VALUES ('{g}', '{t}', 'approvers');",
+         INSERT INTO groups (id, tenant_id, display_name, display_name_key)
+             VALUES ('{g}', '{t}', 'approvers', 'approvers');",
         t = uuid::Uuid::now_v7(),
         g = uuid::Uuid::now_v7(),
     ))
@@ -140,7 +141,8 @@ async fn groups_claim_carries_ids_or_names_per_resource() {
 
     // Names are read at issuance: a rename shows up on the next token.
     f.db.execute_unprepared(&format!(
-        "UPDATE groups SET display_name = 'Order approvers' WHERE id = '{}'",
+        "UPDATE groups SET display_name = 'Order approvers', display_name_key = 'order approvers' \
+         WHERE id = '{}'",
         f.group
     ))
     .await
@@ -170,8 +172,8 @@ async fn overage_rule_is_the_same_for_names() {
     // 200 more groups make 201 memberships: one over the limit.
     f.db.execute_unprepared(&format!(
         "WITH g AS (
-             INSERT INTO groups (id, tenant_id, display_name)
-             SELECT gen_random_uuid(), '{t}', 'g' || i FROM generate_series(1, 200) i
+             INSERT INTO groups (id, tenant_id, display_name, display_name_key)
+             SELECT gen_random_uuid(), '{t}', 'g' || i, 'g' || i FROM generate_series(1, 200) i
              RETURNING id
          )
          INSERT INTO group_members (tenant_id, group_id, user_id)

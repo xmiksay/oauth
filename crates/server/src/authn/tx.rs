@@ -4,7 +4,7 @@
 use anyhow::Context;
 use axum::http::HeaderMap;
 use chrono::Duration;
-use entity::{enums::LoginStage, login_transactions, sessions, users};
+use entity::{StringList, enums::LoginStage, login_transactions, sessions, users};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
 };
@@ -156,7 +156,10 @@ pub async fn set_amr(
     amr: Vec<String>,
 ) -> AuthnResult<()> {
     let result = login_transactions::Entity::update_many()
-        .col_expr(login_transactions::Column::Amr, Expr::value(amr))
+        .col_expr(
+            login_transactions::Column::Amr,
+            Expr::value(StringList::from(amr)),
+        )
         .filter(login_transactions::Column::Id.eq(id))
         .filter(login_transactions::Column::Stage.eq(stage))
         .exec(conn)

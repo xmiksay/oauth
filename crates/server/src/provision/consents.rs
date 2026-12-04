@@ -224,7 +224,7 @@ async fn grant(
         return Ok(roles);
     };
     ensure_locked(&cx.locked_grants, &[found.id])?;
-    let mut current = found.scopes.clone();
+    let mut current = found.scopes.to_vec();
     current.sort();
     if current == scopes {
         cx.kept.insert(found.id);
@@ -236,7 +236,7 @@ async fn grant(
         // Widening keeps the tokens already issued under the grant.
         cx.kept.insert(found.id);
         let mut row: consent_grants::ActiveModel = found.clone().into();
-        row.scopes = Set(scopes.clone());
+        row.scopes = Set(scopes.clone().into());
         row.managed = Set(true);
         row.updated_at = Set(chrono::Utc::now().fixed_offset());
         let updated = row.update(conn).await?;

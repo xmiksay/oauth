@@ -3,7 +3,13 @@
 //! still know the old host and issuer, so a regular tenant must never take
 //! one: creating it is a 400, startup refuses one enabled and tenancy never
 //! serves one. The system tenant itself may move back to a retired slug.
+//!
+//! The table is append-only and holds only the system tenant's slugs: this
+//! module is its one writer (`retire`, which refuses any other tenant) and
+//! nothing updates or deletes its rows. The FK to `tenants` has no cascade,
+//! so the system tenant can't be deleted out from under its history.
 
+use super::{DirectoryError, slug};
 use anyhow::Context;
 use entity::{retired_tenant_slugs, tenants};
 use sea_orm::{
@@ -11,20 +17,19 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, QuerySelect,
     sea_query::{OnConflict, Query},
 };
-use uuid::Uuid;
 
-use super::{DirectoryError, slug};
-
-/// Records `slug` as given up by `tenant_id`. A slug retired again keeps
-/// its first row.
+/// Records `slug` as given up by the system tenant `tenant`. A slug retired
+/// again keeps its first row.
 pub(super) async fn retire(
     conn: &impl ConnectionTrait,
-    tenant_id: Uuid,
+    tenant: &tenants::Model,
     slug: &str,
 ) -> anyhow::Result<()> {
+    may_retire(tenant)?;
     let row = retired_tenant_slugs::ActiveModel {
         slug: Set(slug.to_owned()),
-        tenant_id: Set(tenant_id),
+        tenant_id: Set(tenant.id),
+        system_slot: Set(true),
         ..Default::default()
     };
     retired_tenant_slugs::Entity::insert(row)
@@ -36,6 +41,13 @@ pub(super) async fn retire(
         .exec_without_returning(conn)
         .await
         .context("recording the retired tenant slug")?;
+    Ok(())
+}
+
+/// Only the system tenant retires slugs (a regular tenant's old slug is
+/// free to be taken again).
+fn may_retire(tenant: &tenants::Model) -> anyhow::Result<()> {
+    anyhow::ensure!(tenant.is_system, "only the system tenant retires slugs");
     Ok(())
 }
 
@@ -99,5 +111,28 @@ mod tests {
             ),
             "{sql}"
         );
+    }
+
+    #[test]
+    fn only_the_system_tenant_retires_slugs() {
+        let now = chrono::Utc::now().fixed_offset();
+        let mut tenant = tenants::Model {
+            id: uuid::Uuid::now_v7(),
+            slug: "login".into(),
+            display_name: "System".into(),
+            is_system: true,
+            disabled: false,
+            audit_retention_days: 90,
+            mfa_policy: entity::enums::MfaPolicy::Optional,
+            logout_revokes_refresh_tokens: true,
+            allow_non_expiring_secrets: false,
+            system_slot: Some(true),
+            created_at: now,
+            updated_at: now,
+        };
+        assert!(may_retire(&tenant).is_ok());
+        tenant.is_system = false;
+        tenant.system_slot = None;
+        assert!(may_retire(&tenant).is_err());
     }
 }

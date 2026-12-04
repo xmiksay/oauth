@@ -102,7 +102,7 @@ async fn add_passkey(fed: &Fed, user: &users::Model) -> Uuid {
             alg: Set(-7),
             sign_count: Set(0),
             rp_id: Set("contoso.id.example.test".into()),
-            transports: Set(vec![]),
+            transports: Set(vec![].into()),
             aaguid: Set(Uuid::nil()),
             name: Set("Key".into()),
             backup_eligible: Set(false),

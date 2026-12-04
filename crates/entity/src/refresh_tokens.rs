@@ -2,6 +2,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 // Debug is hand-written so secret material never reaches logs via `{:?}`.
 #[derive(Clone, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "refresh_tokens")]
@@ -17,9 +19,9 @@ pub struct Model {
     pub user_id: Uuid,
     pub session_id: Uuid,
     pub authorization_code_id: Option<Uuid>,
-    pub scopes: Vec<String>,
+    pub scopes: StringList,
     pub resource_application_id: Option<Uuid>,
-    pub amr: Vec<String>,
+    pub amr: StringList,
     pub auth_time: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,

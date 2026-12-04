@@ -229,7 +229,7 @@ pub async fn sweep(conn: &impl ConnectionTrait) -> anyhow::Result<u64> {
 mod tests {
     use super::*;
 
-    /// Mirrors the DB CHECK on `audit_events.event_type`.
+    /// The shape of `audit_events.event_type` (lowercase dotted names).
     fn shape_ok(name: &str) -> bool {
         name.split('.').all(|part| {
             !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')

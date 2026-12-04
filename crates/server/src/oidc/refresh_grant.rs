@@ -207,7 +207,7 @@ pub async fn grant(
             refresh: Some(Refresh {
                 family_id: row.family_id,
                 expires_at: row.expires_at,
-                scopes: row.scopes.clone(),
+                scopes: row.scopes.to_vec(),
                 resource_app_id: row.resource_application_id,
             }),
         },

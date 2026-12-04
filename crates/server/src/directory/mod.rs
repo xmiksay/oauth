@@ -173,6 +173,9 @@ mod tests {
         assert!(display_name("Žofie Nováková 東京", "user").is_ok());
         assert!(display_name("   ", "tenant").is_err());
         assert!(display_name(&"x".repeat(257), "tenant").is_err());
+        // Chars, not bytes: the old DB CHECK's bounds, exactly.
+        assert!(display_name(&"Ž".repeat(256), "tenant").is_ok());
+        assert!(display_name("x", "tenant").is_ok());
         for bad in [
             "a\0b",
             "line\nbreak",

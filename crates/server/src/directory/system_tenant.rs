@@ -89,13 +89,13 @@ pub async fn reconcile_slug(
         );
     }
     let id = tenant.id;
-    let mut row: tenants::ActiveModel = tenant.into();
+    let mut row: tenants::ActiveModel = tenant.clone().into();
     row.slug = Set(wanted.to_owned());
     row.updated_at = Set(chrono::Utc::now().fixed_offset());
     row.update(conn)
         .await
         .context("renaming the system tenant")?;
-    retired_slugs::retire(conn, id, &from).await?;
+    retired_slugs::retire(conn, &tenant, &from).await?;
     audit::record(
         conn,
         Event {

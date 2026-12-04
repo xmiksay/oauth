@@ -64,7 +64,9 @@ async fn signing_out_of_the_approving_browser_denies_the_device() {
     assert!(status.is_success() || status.is_redirection(), "{body}");
     let gone = sessions::Entity::find_by_id(sid).one(&f.db).await.unwrap();
     assert!(gone.is_none());
-    assert_eq!(rows(&f).await[0].approved_session_id, None);
+    // A plain column: it still names the ended session, which redemption
+    // no longer finds.
+    assert_eq!(rows(&f).await[0].approved_session_id, Some(sid));
     refused(&f, &device_code).await;
 }
 

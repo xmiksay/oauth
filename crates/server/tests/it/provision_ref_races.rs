@@ -231,8 +231,9 @@ async fn apply_racing_the_deletion_of_a_declared_unchanged_group_does_not_deadlo
     race_group_delete("Approvers").await;
 }
 
-/// Rust's `to_lowercase` turns the final `Σ` into `ς`, Postgres' `lower()`
-/// into `σ`: the up-front lock must match names the way the lookup does.
+/// Rust's `to_lowercase` turns the final `Σ` into `ς` (Postgres' `lower()`
+/// into `σ`): the up-front lock must match names the way the lookup does
+/// (both compare `entity::fold::key`).
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_non_ascii_group_does_not_deadlock() {
     race_group_delete("ΟΜΑΣ").await;

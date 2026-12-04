@@ -7,10 +7,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use entity::{app_scopes, applications};
+use entity::{StringList, app_scopes, applications, consent_grants};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, Statement, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -229,23 +229,56 @@ pub(crate) async fn delete_scope(
     app_scopes::Entity::delete_by_id(scope.id)
         .exec(conn)
         .await?;
-    let rows = conn
-        .query_all_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "UPDATE consent_grants SET scopes = array_remove(scopes, $1), updated_at = now() \
-             WHERE id IN (SELECT id FROM consent_grants \
-               WHERE tenant_id = $2 AND resource_application_id = $3 AND $1 = ANY(scopes) \
-               ORDER BY id FOR UPDATE) \
-             RETURNING id",
-            [
-                scope.value.clone().into(),
-                app.tenant_id.into(),
-                app.id.into(),
-            ],
-        ))
+    // The scope lists are JSON, so the resource's grants are locked (all of
+    // them, in id order) and filtered here.
+    let grants = consent_grants::Entity::find()
+        .filter(consent_grants::Column::TenantId.eq(app.tenant_id))
+        .filter(consent_grants::Column::ResourceApplicationId.eq(app.id))
+        .order_by_asc(consent_grants::Column::Id)
+        .lock_exclusive()
+        .all(conn)
         .await?;
-    Ok(rows
+    let now = chrono::Utc::now().fixed_offset();
+    let mut rewritten = Vec::new();
+    for grant in grants {
+        let Some(scopes) = without(&grant.scopes, &scope.value) else {
+            continue;
+        };
+        let id = grant.id;
+        let mut row: consent_grants::ActiveModel = grant.into();
+        row.scopes = Set(scopes);
+        row.updated_at = Set(now);
+        row.update(conn).await?;
+        rewritten.push(id);
+    }
+    Ok(rewritten)
+}
+
+/// `scopes` without every `value`, or `None` if it has none.
+fn without(scopes: &[String], value: &str) -> Option<StringList> {
+    scopes
         .iter()
-        .map(|r| r.try_get::<Uuid>("", "id"))
-        .collect::<Result<_, _>>()?)
+        .any(|s| s == value)
+        .then(|| scopes.iter().filter(|s| *s != value).cloned().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without;
+
+    fn list(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn without_drops_every_occurrence_and_keeps_order() {
+        let got = without(&list(&["openid", "read", "write", "read"]), "read");
+        assert_eq!(got.map(|l| l.into_vec()), Some(list(&["openid", "write"])));
+    }
+
+    #[test]
+    fn without_skips_grants_lacking_the_scope() {
+        assert_eq!(without(&list(&["openid", "write"]), "read"), None);
+        assert_eq!(without(&[], "read"), None);
+    }
 }

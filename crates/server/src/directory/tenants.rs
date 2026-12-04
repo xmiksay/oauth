@@ -109,6 +109,8 @@ async fn insert_rows(
         slug: Set(new.slug.to_owned()),
         display_name: Set(display_name),
         is_system: Set(is_system),
+        // The UNIQUE key on it is what allows only one system tenant.
+        system_slot: Set(is_system.then_some(true)),
         disabled: Set(false),
         ..Default::default()
     };

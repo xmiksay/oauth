@@ -2,6 +2,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 use crate::enums::{IdpClientAuth, IdpKind, IdpPolicy};
 
 // Debug is hand-written so the sealed client secret never reaches logs.
@@ -24,17 +26,17 @@ pub struct Model {
     /// AES-256-GCM under `OAUTH_MASTER_KEY`, AAD `keys::wrap::idp_aad`.
     pub client_secret_sealed: Option<Vec<u8>>,
     pub client_auth: IdpClientAuth,
-    pub scopes: Vec<String>,
+    pub scopes: StringList,
     pub policy: IdpPolicy,
     pub trust_upstream_mfa: bool,
     pub mfa_acr: Option<String>,
     /// Lower-case DNS names for home-realm discovery.
-    pub email_domains: Vec<String>,
+    pub email_domains: StringList,
     /// Google only: the Workspace domain the ID token's `hd` must name.
     pub hosted_domain: Option<String>,
     /// Entra only, with a `{tenantid}` issuer: the directory (tenant) ids
     /// allowed to sign in (empty = any).
-    pub allowed_tenants: Vec<String>,
+    pub allowed_tenants: StringList,
     /// The upstream email counts as verified even without `email_verified`.
     pub trust_upstream_email: bool,
     /// Bumped on every repoint (issuer, client id, discovery URL).

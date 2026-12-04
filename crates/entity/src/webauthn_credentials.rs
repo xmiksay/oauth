@@ -3,6 +3,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "webauthn_credentials")]
 pub struct Model {
@@ -19,7 +21,7 @@ pub struct Model {
     pub sign_count: i64,
     /// RP ID the credential was created for (the tenant host).
     pub rp_id: String,
-    pub transports: Vec<String>,
+    pub transports: StringList,
     pub aaguid: Uuid,
     pub name: String,
     pub backup_eligible: bool,

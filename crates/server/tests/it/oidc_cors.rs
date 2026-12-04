@@ -57,7 +57,7 @@ async fn discovery_jwks_userinfo_allow_any_origin_of_the_tenant() {
     )
     .await;
     let mut row: applications::ActiveModel = mixed.into();
-    row.redirect_uris = Set(vec!["https://Mixed.Example:443/cb".into()]);
+    row.redirect_uris = Set(vec!["https://Mixed.Example:443/cb".into()].into());
     row.update(&f.db).await.unwrap();
     for (origin, allowed) in [
         ("https://mixed.example", Some("https://mixed.example")),
@@ -201,7 +201,7 @@ async fn another_tenants_origins_are_refused() {
     )
     .await;
     let mut row: applications::ActiveModel = fab.into();
-    row.web_origins = Set(vec!["https://fab.example".into()]);
+    row.web_origins = Set(vec!["https://fab.example".into()].into());
     row.update(&f.db).await.unwrap();
 
     let origin = [(header::ORIGIN, "https://fab.example")];

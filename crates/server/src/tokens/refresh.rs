@@ -6,9 +6,10 @@
 
 use anyhow::Context;
 use chrono::{DateTime, FixedOffset};
-use entity::{opaque_access_tokens, refresh_tokens};
+use entity::{StringList, opaque_access_tokens, refresh_tokens};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+    Statement,
 };
 use uuid::Uuid;
 
@@ -61,9 +62,9 @@ pub async fn issue(conn: &impl ConnectionTrait, new: NewRefresh<'_>) -> anyhow::
         user_id: Set(new.user_id),
         session_id: Set(new.session_id),
         authorization_code_id: Set(new.authorization_code_id),
-        scopes: Set(new.scopes.to_vec()),
+        scopes: Set(new.scopes.into()),
         resource_application_id: Set(new.resource_app_id),
-        amr: Set(new.amr.to_vec()),
+        amr: Set(new.amr.into()),
         auth_time: Set(new.auth_time),
         expires_at: Set(new.expires_at),
         rotated_at: Set(None),
@@ -228,14 +229,21 @@ pub async fn revoke_by_scope(
     resource_app_id: Uuid,
     value: &str,
 ) -> anyhow::Result<()> {
+    // The scope lists are JSON: the resource's families are matched here.
+    let tokens: Vec<(Uuid, StringList)> = refresh_tokens::Entity::find()
+        .select_only()
+        .column(refresh_tokens::Column::FamilyId)
+        .column(refresh_tokens::Column::Scopes)
+        .filter(refresh_tokens::Column::TenantId.eq(tenant_id))
+        .filter(refresh_tokens::Column::ResourceApplicationId.eq(resource_app_id))
+        .into_tuple()
+        .all(conn)
+        .await
+        .context("loading the resource's refresh tokens")?;
+    for family_id in families_holding(&tokens, value) {
+        revoke_family(conn, family_id).await?;
+    }
     let values = [tenant_id.into(), resource_app_id.into(), value.into()];
-    revoke_families_where(
-        conn,
-        "SELECT family_id FROM refresh_tokens \
-         WHERE tenant_id = $1 AND resource_application_id = $2 AND $3 = ANY(scopes)",
-        &values,
-    )
-    .await?;
     // `scp` is the space-separated delegated scope claim.
     conn.execute_raw(Statement::from_sql_and_values(
         conn.get_database_backend(),
@@ -247,6 +255,17 @@ pub async fn revoke_by_scope(
     .await
     .context("revoking opaque tokens of a deleted scope")?;
     Ok(())
+}
+
+/// The distinct families (in first-seen order) of the tokens holding `value`.
+fn families_holding(tokens: &[(Uuid, StringList)], value: &str) -> Vec<Uuid> {
+    let mut out: Vec<Uuid> = Vec::new();
+    for (family, scopes) in tokens {
+        if scopes.iter().any(|s| s == value) && !out.contains(family) {
+            out.push(*family);
+        }
+    }
+    out
 }
 
 /// A signed-out device: the refresh families started in `session_id` and
@@ -322,9 +341,9 @@ mod tests {
             user_id: Uuid::nil(),
             session_id: Uuid::nil(),
             authorization_code_id: None,
-            scopes: vec![],
+            scopes: StringList::default(),
             resource_application_id: None,
-            amr: vec![],
+            amr: StringList::default(),
             auth_time: now,
             created_at: now,
             expires_at: now + Duration::hours(1),
@@ -346,5 +365,19 @@ mod tests {
         assert_eq!(state(&r, now + Duration::hours(2)), State::Reused);
         r.revoked_at = Some(now);
         assert_eq!(state(&r, now), State::Revoked);
+    }
+
+    #[test]
+    fn families_holding_matches_exact_values_once() {
+        let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let list = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<StringList>();
+        let tokens = [
+            (a, list(&["read", "write"])),
+            (b, list(&["reader"])),
+            (a, list(&["read"])),
+            (c, list(&["openid", "read"])),
+        ];
+        assert_eq!(families_holding(&tokens, "read"), vec![a, c]);
+        assert!(families_holding(&tokens, "admin").is_empty());
     }
 }

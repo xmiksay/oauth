@@ -7,13 +7,24 @@ use crate::common::{
     ORIGIN,
     browser::{authorize_url, query_of, send},
     flow::{Fixture, PASSWORD, WEB_CB},
+    mgmt::{app_admin_token, call, post},
     seed::add_app,
 };
 use axum::{
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{Method, Request, StatusCode, header},
 };
-use entity::enums::{AccessTokenFormat, ClientType, SigningAlg};
+use entity::{
+    applications,
+    enums::{AccessTokenFormat, ClientType, SigningAlg},
+};
+use oauth_server::{
+    api::validate,
+    provision::{self, Options},
+};
+use sea_orm::EntityTrait;
+
+const APPS: &str = "/api/v1/applications";
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -113,36 +124,60 @@ async fn malformed_login_bodies_get_json_errors() {
     }
 }
 
+/// `api://X` names the app whose client_id is X, so no other app may claim
+/// it (`api://web-app/...` would name two apps). The schema can't express
+/// the rule portably; every write path refuses it: the management API
+/// (create and PATCH, any scheme case) and `oauth apply`.
 #[tokio::test]
 async fn api_identifier_uri_must_name_the_apps_own_client_id() {
     let f = Fixture::new().await;
-    let insert = |client_id: &'static str, uri: &'static str| {
-        let f = &f;
-        async move {
-            use entity::applications;
-            use sea_orm::{ActiveValue::Set, EntityTrait};
-            applications::Entity::insert(applications::ActiveModel {
-                id: Set(uuid::Uuid::now_v7()),
-                tenant_id: Set(f.tenant.id),
-                client_id: Set(client_id.into()),
-                display_name: Set(client_id.into()),
-                client_type: Set(ClientType::Confidential),
-                identifier_uri: Set(Some(uri.into())),
-                ..Default::default()
-            })
-            .exec_without_returning(&f.db)
-            .await
-        }
+    let token = app_admin_token(&f).await;
+    let create = |client_id: &str, uri: &str| {
+        let body =
+            json!({ "client_id": client_id, "display_name": client_id, "identifier_uri": uri });
+        post(&f, &token, APPS, body)
     };
-    // `api://web-app` would make `api://web-app/...` name two apps.
-    assert!(insert("squatter", "api://web-app").await.is_err());
-    assert!(insert("squatter2", "API://web-app").await.is_err());
-    assert!(insert("hr", "api://hr").await.is_ok());
-    assert!(
-        insert("billing", "https://billing.example/api")
-            .await
-            .is_ok()
-    );
+    for uri in ["api://web-app", "API://web-app", "Api://squatter"] {
+        let (status, body) = create("squatter", uri).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+    }
+    let (status, hr) = create("hr", "api://hr").await;
+    assert_eq!(status, StatusCode::CREATED, "{hr}");
+    let (status, billing) = create("billing", "https://billing.example/api").await;
+    assert_eq!(status, StatusCode::CREATED, "{billing}");
+    let path = format!("{APPS}/{}", billing["id"].as_str().unwrap());
+    for uri in ["api://web-app", "API://billing", "api://hr"] {
+        let body = json!({ "identifier_uri": uri });
+        let (status, out) = call(&f.app, Method::PATCH, &path, Some(&token), Some(&body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {out}");
+    }
+    for (client, uri) in [("squatter", "api://web-app"), ("billing", "API://billing")] {
+        let yaml = format!(
+            "tenant: contoso\napplications:\n  - client_id: {client}\n    \
+             display_name: X\n    identifier_uri: {uri}\n"
+        );
+        let spec = provision::parse(&yaml).unwrap();
+        let err = provision::run(
+            &f.db,
+            &f.config,
+            &spec,
+            &Options { dry_run: false },
+            &|_| None,
+        )
+        .await
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("identifier_uri"), "{err:#}");
+    }
+    // Nothing got through any path, and the built-in API keeps its own.
+    let apps = applications::Entity::find().all(&f.db).await.unwrap();
+    for app in &apps {
+        if let Some(uri) = &app.identifier_uri {
+            assert!(
+                validate::identifier_uri(uri, &app.client_id).is_ok(),
+                "{uri}"
+            );
+        }
+    }
     let app = add_app(
         &f.db,
         f.tenant.id,

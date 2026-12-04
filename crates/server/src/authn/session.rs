@@ -50,7 +50,7 @@ pub async fn create(
         tenant_id: Set(new.tenant_id),
         user_id: Set(new.user_id),
         token_hash: Set(secret::hash(&token)),
-        amr: Set(new.amr.to_vec()),
+        amr: Set(new.amr.into()),
         auth_time: Set(new.auth_time),
         ip: Set(new.ip.map(|ip| ip.to_string())),
         user_agent: Set(user_agent),
@@ -84,7 +84,7 @@ pub async fn step_up(
     let expires = expires_at(now, config.session_ttl_hours, Some(session.expires_at));
     let mut row: sessions::ActiveModel = session.into();
     row.token_hash = Set(secret::hash(&token));
-    row.amr = Set(amr.to_vec());
+    row.amr = Set(amr.into());
     row.auth_time = Set(auth_time);
     row.expires_at = Set(expires);
     let updated = row.update(conn).await.context("stepping up session")?;

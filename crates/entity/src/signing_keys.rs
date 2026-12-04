@@ -22,6 +22,9 @@ pub struct Model {
     pub activated_at: Option<DateTimeWithTimeZone>,
     pub retired_at: Option<DateTimeWithTimeZone>,
     pub expires_at: Option<DateTimeWithTimeZone>,
+    /// `status` while `next` / `active`, `None` once retired: its UNIQUE key
+    /// allows one of each per (tenant, alg) (DB CHECK ties it to `status`).
+    pub slot: Option<KeyStatus>,
 }
 
 impl std::fmt::Debug for Model {
@@ -38,6 +41,7 @@ impl std::fmt::Debug for Model {
             .field("activated_at", &self.activated_at)
             .field("retired_at", &self.retired_at)
             .field("expires_at", &self.expires_at)
+            .field("slot", &self.slot)
             .finish()
     }
 }

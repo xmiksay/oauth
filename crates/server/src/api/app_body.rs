@@ -141,21 +141,21 @@ pub(crate) fn apply(
     if let Some(uris) = &body.redirect_uris {
         validate::redirect_uris(uris, "redirect_uris", allow_localhost)?;
         mark(
-            set_changed(&mut row.redirect_uris, uris.clone()),
+            set_changed(&mut row.redirect_uris, uris.clone().into()),
             "redirect_uris",
         );
     }
     if let Some(uris) = &body.post_logout_redirect_uris {
         validate::redirect_uris(uris, "post_logout_redirect_uris", allow_localhost)?;
         mark(
-            set_changed(&mut row.post_logout_redirect_uris, uris.clone()),
+            set_changed(&mut row.post_logout_redirect_uris, uris.clone().into()),
             "post_logout_redirect_uris",
         );
     }
     if let Some(origins) = &body.web_origins {
         validate::web_origins(origins)?;
         mark(
-            set_changed(&mut row.web_origins, origins.clone()),
+            set_changed(&mut row.web_origins, origins.clone().into()),
             "web_origins",
         );
     }

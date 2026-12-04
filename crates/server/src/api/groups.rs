@@ -122,8 +122,9 @@ pub async fn create(
         ..Default::default()
     };
     let txn = state.db.begin().await?;
-    let group = groups::Entity::insert(row)
-        .exec_with_returning(&txn)
+    // `ActiveModel::insert` runs `before_save` (fills `display_name_key`).
+    let group = row
+        .insert(&txn)
         .await
         .map_err(|err| conflict_on_unique(err, NAME_TAKEN))?;
     caller

@@ -91,8 +91,8 @@ async fn overage_counts_transitive_groups() {
     // 200 parents of Approvers: 201 groups, all but one through nesting.
     f.db.execute_unprepared(&format!(
         "WITH g AS (
-             INSERT INTO groups (id, tenant_id, display_name)
-             SELECT gen_random_uuid(), '{t}', 'p' || i FROM generate_series(1, 200) i
+             INSERT INTO groups (id, tenant_id, display_name, display_name_key)
+             SELECT gen_random_uuid(), '{t}', 'p' || i, 'p' || i FROM generate_series(1, 200) i
              RETURNING id
          )
          INSERT INTO group_nestings (tenant_id, group_id, member_group_id)

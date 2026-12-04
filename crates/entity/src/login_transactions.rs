@@ -3,6 +3,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 use crate::enums::LoginStage;
 
 // Debug is hand-written so the binding hash never reaches logs via `{:?}`.
@@ -19,7 +21,7 @@ pub struct Model {
     pub params: Json,
     pub stage: LoginStage,
     pub user_id: Option<Uuid>,
-    pub amr: Vec<String>,
+    pub amr: StringList,
     pub auth_time: Option<DateTimeWithTimeZone>,
     /// Existing session: reused (consent-only transactions), or replaced
     /// once its sign-in is stepped up (`step_up`).

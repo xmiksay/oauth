@@ -135,8 +135,16 @@ pub enum KeyStatus {
     Retired,
 }
 
-/// Values of `app_roles.allowed_member_types` (a `text[]` with a matching
-/// DB CHECK).
+impl KeyStatus {
+    /// `signing_keys.slot` for a key in this status: the status itself for
+    /// `next` / `active` (one of each per tenant and alg), `None` once retired.
+    pub fn slot(self) -> Option<Self> {
+        (self != Self::Retired).then_some(self)
+    }
+}
+
+/// Values of `app_roles.allowed_member_types` (a JSON array; the API
+/// keeps it a non-empty subset of these).
 pub mod member_type {
     pub const USER: &str = "user";
     pub const APPLICATION: &str = "application";
@@ -332,4 +340,16 @@ pub enum FederationPurpose {
     /// A signed-in user linking an identity from My Account.
     #[sea_orm(string_value = "link")]
     Link,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeyStatus;
+
+    #[test]
+    fn only_next_and_active_keys_take_a_slot() {
+        assert_eq!(KeyStatus::Next.slot(), Some(KeyStatus::Next));
+        assert_eq!(KeyStatus::Active.slot(), Some(KeyStatus::Active));
+        assert_eq!(KeyStatus::Retired.slot(), None);
+    }
 }

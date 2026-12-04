@@ -18,7 +18,7 @@ async fn apply(f: &Fixture, yaml: &str, dry_run: bool) -> anyhow::Result<Report>
 
 async fn stored(f: &Fixture) -> (bool, Vec<String>) {
     let app = app_by_client_id(&f.db, f.tenant.id, "cli").await;
-    (app.allow_localhost_redirect, app.redirect_uris)
+    (app.allow_localhost_redirect, app.redirect_uris.into_vec())
 }
 
 const CLI: &str = r"

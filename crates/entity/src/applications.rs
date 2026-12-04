@@ -2,6 +2,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 use crate::enums::{
     AccessTokenFormat, AppMfaPolicy, ClientType, GroupsClaimFormat, IdTokenGroups, IdTokenRoles,
     SigningAlg,
@@ -18,10 +20,10 @@ pub struct Model {
     pub display_name: String,
     pub client_type: ClientType,
     pub builtin: bool,
-    pub redirect_uris: Vec<String>,
-    pub post_logout_redirect_uris: Vec<String>,
+    pub redirect_uris: StringList,
+    pub post_logout_redirect_uris: StringList,
     /// Explicitly allowed CORS origins (`scheme://host[:port]`).
-    pub web_origins: Vec<String>,
+    pub web_origins: StringList,
     /// Audience / resource URI (e.g. `api://management-api`); unique per tenant.
     pub identifier_uri: Option<String>,
     pub access_token_format: AccessTokenFormat,

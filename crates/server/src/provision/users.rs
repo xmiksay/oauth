@@ -6,10 +6,8 @@ use std::collections::BTreeSet;
 use anyhow::Context;
 use entity::users;
 use sea_orm::{
-    ActiveModelTrait,
-    ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    sea_query::{Expr, ExprTrait, Func, LockType},
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, sea_query::LockType,
 };
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -188,13 +186,13 @@ pub async fn lock_referenced(
     cx: &Ctx,
     emails: &BTreeSet<&str>,
 ) -> anyhow::Result<()> {
-    let lowered = refs::lowered(emails);
-    if lowered.is_empty() {
+    let keys = refs::keys(emails);
+    if keys.is_empty() {
         return Ok(());
     }
     users::Entity::find()
         .filter(users::Column::TenantId.eq(cx.tenant_id))
-        .filter(Expr::expr(Func::lower(Expr::col(users::Column::Email))).is_in(lowered))
+        .filter(users::Column::EmailKey.is_in(keys))
         .order_by_asc(users::Column::Id)
         .lock(LockType::KeyShare)
         .all(conn)

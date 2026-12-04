@@ -182,13 +182,13 @@ pub(crate) fn new_row(tenant_id: Uuid, id: Uuid, kind: IdpKind) -> identity_prov
         discovery_url: Set(None),
         client_secret_sealed: Set(None),
         client_auth: Set(IdpClientAuth::Post),
-        scopes: Set(idp_rules::default_scopes(kind)),
+        scopes: Set(idp_rules::default_scopes(kind).into()),
         policy: Set(IdpPolicy::LinkOnly),
         trust_upstream_mfa: Set(false),
         mfa_acr: Set(None),
-        email_domains: Set(Vec::new()),
+        email_domains: Set(Vec::new().into()),
         hosted_domain: Set(None),
-        allowed_tenants: Set(Vec::new()),
+        allowed_tenants: Set(Vec::new().into()),
         trust_upstream_email: Set(false),
         created_at: Set(now),
         updated_at: Set(now),
@@ -307,9 +307,10 @@ pub(crate) async fn delete_locked(
     ip: Option<IpAddr>,
 ) -> AppResult<Value> {
     let only_via = identities::users_only_via(conn, idp.tenant_id, idp.id).await?;
-    // Must run before the delete, not as a cleanup: the FK's `SET NULL
-    // (idp_id)` on a mapped-only row (`manual = false`) would break
-    // `group_members_source_check` and abort the delete.
+    // Must run before the delete, not as a cleanup: `group_members.idp_id`
+    // references the provider without an FK action, so any row still
+    // naming it (mapped-only ones dropped, manual ones unmarked here) would
+    // abort the delete.
     let memberships =
         group_map::drop_owned(conn, idp.tenant_id, idp.id, None, None, actor, ip).await?;
     identity_providers::Entity::delete_by_id(idp.id)

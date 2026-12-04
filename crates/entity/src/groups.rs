@@ -12,6 +12,8 @@ pub struct Model {
     pub description: Option<String>,
     /// Created or adopted by `oauth apply`, which may delete it.
     pub managed: bool,
+    /// `fold::key(display_name)`, kept by `before_save`; UNIQUE per tenant.
+    pub display_name_key: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }
@@ -19,4 +21,18 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}
 
-impl ActiveModelBehavior for ActiveModel {}
+#[async_trait::async_trait]
+impl ActiveModelBehavior for ActiveModel {
+    /// Keeps `display_name_key` in step with every `display_name` an
+    /// `ActiveModel` writes (`insert` / `update` / `save`; never write
+    /// `display_name` around them).
+    async fn before_save<C>(mut self, _db: &C, _insert: bool) -> Result<Self, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        if let sea_orm::ActiveValue::Set(name) = &self.display_name {
+            self.display_name_key = sea_orm::ActiveValue::Set(crate::fold::key(name));
+        }
+        Ok(self)
+    }
+}

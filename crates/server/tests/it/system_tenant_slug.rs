@@ -57,6 +57,7 @@ async fn admin_portal_redirects(conn: &DatabaseConnection, tenant_id: uuid::Uuid
     common::mgmt::app_by_client_id(conn, tenant_id, builtin_apps::ADMIN_PORTAL)
         .await
         .redirect_uris
+        .into_vec()
 }
 
 async fn apex_redirect(conn: &DatabaseConnection, config: &Config) -> Option<String> {

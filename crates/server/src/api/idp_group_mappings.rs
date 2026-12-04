@@ -48,7 +48,7 @@ fn view(m: &idp_group_mappings::Model, group: Option<&groups::Model>) -> Value {
     })
 }
 
-/// A top-level claim name: 1–64 of `A-Z a-z 0-9 _ . : / -` (the DB CHECK).
+/// A top-level claim name: 1–64 of `A-Z a-z 0-9 _ . : / -` (only enforced here).
 pub fn claim_name(raw: &str) -> AppResult<String> {
     let ok = (1..=64).contains(&raw.len())
         && raw

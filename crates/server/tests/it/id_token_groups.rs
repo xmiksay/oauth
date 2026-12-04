@@ -25,8 +25,10 @@ async fn set_web(f: &Fixture, body: Value) {
 async fn add_group(f: &Fixture, name: &str, member: bool) -> Uuid {
     let id = Uuid::now_v7();
     let mut sql = format!(
-        "INSERT INTO groups (id, tenant_id, display_name) VALUES ('{id}', '{t}', '{name}');",
-        t = f.tenant.id
+        "INSERT INTO groups (id, tenant_id, display_name, display_name_key) \
+         VALUES ('{id}', '{t}', '{name}', '{key}');",
+        t = f.tenant.id,
+        key = entity::fold::key(name),
     );
     if member {
         sql += &format!(
@@ -135,8 +137,8 @@ async fn overage_becomes_hasgroups_in_the_id_token() {
     // 200 more groups make 201 memberships: one over the limit.
     f.db.execute_unprepared(&format!(
         "WITH g AS (
-             INSERT INTO groups (id, tenant_id, display_name)
-             SELECT gen_random_uuid(), '{t}', 'g' || i FROM generate_series(1, 200) i
+             INSERT INTO groups (id, tenant_id, display_name, display_name_key)
+             SELECT gen_random_uuid(), '{t}', 'g' || i, 'g' || i FROM generate_series(1, 200) i
              RETURNING id
          )
          INSERT INTO group_members (tenant_id, group_id, user_id)

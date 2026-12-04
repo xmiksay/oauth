@@ -1,0 +1,264 @@
+//! Invariants 0.3.0 enforced with Postgres-only schema constructs (partial
+//! and NULLS NOT DISTINCT unique indexes, `num_nonnulls` / CASE CHECKs, a
+//! trigger, `ON DELETE SET NULL (col)`) that the portable 0.4.0 baseline
+//! still enforces in the database: a write around the application is
+//! refused. Raw SQL here only plays such a write.
+
+use crate::common::{self, flow::Fixture};
+use entity::enums::{KeyStatus, SigningAlg};
+use oauth_server::{
+    db,
+    directory::{self, NewTenant},
+    keys,
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
+use uuid::Uuid;
+
+async fn refused(db: &DatabaseConnection, sql: &str) {
+    assert!(db.execute_unprepared(sql).await.is_err(), "accepted: {sql}");
+}
+
+async fn accepted(db: &DatabaseConnection, sql: &str) {
+    db.execute_unprepared(sql).await.expect(sql);
+}
+
+#[tokio::test]
+async fn one_system_tenant_and_its_retired_slugs_only() {
+    let f = Fixture::new().await;
+    let (sys, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let insert = |id: Uuid, slug: &str, slot: &str| {
+        format!(
+            "INSERT INTO tenants (id, slug, display_name, is_system, system_slot) \
+             VALUES ('{id}', '{slug}', 'T', {}, {slot})",
+            slot != "NULL"
+        )
+    };
+    accepted(&f.db, &insert(sys, "root", "TRUE")).await;
+    // A second system tenant, or one whose slot disagrees with is_system.
+    refused(&f.db, &insert(other, "second", "TRUE")).await;
+    refused(
+        &f.db,
+        &format!(
+            "INSERT INTO tenants (id, slug, display_name, is_system) VALUES ('{other}', 'x2', 'T', true)"
+        ),
+    )
+    .await;
+    // Retired slugs belong to the system tenant only (composite FK on its
+    // system_slot), and keep it from being deleted.
+    accepted(
+        &f.db,
+        &format!(
+            "INSERT INTO retired_tenant_slugs (slug, tenant_id, system_slot) VALUES ('old', '{sys}', true)"
+        ),
+    )
+    .await;
+    let regular = f.tenant.id;
+    for sql in [
+        format!(
+            "INSERT INTO retired_tenant_slugs (slug, tenant_id, system_slot) \
+             VALUES ('stolen', '{regular}', true)"
+        ),
+        format!(
+            "INSERT INTO retired_tenant_slugs (slug, tenant_id, system_slot) \
+             VALUES ('stolen', '{sys}', false)"
+        ),
+        format!("DELETE FROM tenants WHERE id = '{sys}'"),
+        format!("UPDATE tenants SET is_system = false, system_slot = NULL WHERE id = '{sys}'"),
+    ] {
+        refused(&f.db, &sql).await;
+    }
+}
+
+#[tokio::test]
+async fn one_active_and_one_next_key_per_tenant_and_alg() {
+    let f = Fixture::new().await;
+    let insert = |status: KeyStatus| {
+        let (db, config, tenant) = (&f.db, &f.config, f.tenant.id);
+        async move {
+            let key = keys::generate(SigningAlg::Es256).await.unwrap();
+            keys::insert(db, &config.master_key, tenant, &key, status).await
+        }
+    };
+    // The fixture tenant has its active ES256 key already.
+    assert!(insert(KeyStatus::Active).await.is_err());
+    insert(KeyStatus::Next).await.unwrap();
+    assert!(insert(KeyStatus::Next).await.is_err());
+    // The slot must follow the status.
+    refused(
+        &f.db,
+        "UPDATE signing_keys SET status = 'retired', retired_at = now(), expires_at = now() \
+         WHERE status = 'next'",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn grants_assignments_and_permissions_are_unique_per_principal() {
+    let f = Fixture::new().await;
+    let (t, web, orders, user) = (f.tenant.id, f.web.id, f.orders.id, f.user.id);
+    let consent = |user: &str, admin: &str| {
+        format!(
+            "INSERT INTO consent_grants (id, tenant_id, client_application_id, \
+             resource_application_id, user_id, scopes, admin_grant) \
+             VALUES ('{}', '{t}', '{web}', '{orders}', {user}, '[]', {admin})",
+            Uuid::now_v7()
+        )
+    };
+    let user_sql = format!("'{user}'");
+    accepted(&f.db, &consent("NULL", "TRUE")).await;
+    refused(&f.db, &consent("NULL", "TRUE")).await;
+    refused(&f.db, &consent("NULL", "NULL")).await;
+    refused(&f.db, &consent(&user_sql, "TRUE")).await;
+    accepted(&f.db, &consent(&user_sql, "NULL")).await;
+    refused(&f.db, &consent(&user_sql, "NULL")).await;
+
+    let role = format!(
+        "(SELECT id FROM app_roles WHERE application_id = '{orders}' AND value = 'Orders.Approver')"
+    );
+    let assign = |principal: &str| {
+        format!(
+            "INSERT INTO app_role_assignments (id, tenant_id, resource_application_id, \
+             app_role_id, user_id, group_id, client_application_id) \
+             VALUES ('{}', '{t}', '{orders}', {role}, {principal})",
+            Uuid::now_v7()
+        )
+    };
+    let alone = format!("'{user}', NULL, NULL");
+    accepted(&f.db, &assign(&alone)).await;
+    refused(&f.db, &assign(&alone)).await;
+    refused(&f.db, &assign("NULL, NULL, NULL")).await;
+    refused(&f.db, &assign(&format!("'{user}', '{}', NULL", f.group))).await;
+
+    let scope = format!(
+        "(SELECT id FROM app_scopes WHERE application_id = '{orders}' AND value = 'Orders.Read')"
+    );
+    let require = |scope: &str, role: &str| {
+        format!(
+            "INSERT INTO app_required_permissions (id, tenant_id, application_id, \
+             resource_application_id, scope_id, app_role_id) \
+             VALUES ('{}', '{t}', '{}', '{orders}', {scope}, {role})",
+            Uuid::now_v7(),
+            f.spa.id
+        )
+    };
+    accepted(&f.db, &require(&scope, "NULL")).await;
+    refused(&f.db, &require(&scope, "NULL")).await;
+    refused(&f.db, &require("NULL", "NULL")).await;
+    refused(&f.db, &require(&scope, &role)).await;
+}
+
+#[tokio::test]
+async fn keys_lengths_and_provider_links_hold_without_the_application() {
+    let f = Fixture::new().await;
+    let t = f.tenant.id;
+    let group = |name: &str, key: &str| {
+        format!(
+            "INSERT INTO groups (id, tenant_id, display_name, display_name_key) \
+             VALUES ('{}', '{t}', '{name}', '{key}')",
+            Uuid::now_v7()
+        )
+    };
+    accepted(&f.db, &group("Ops", "ops")).await;
+    refused(&f.db, &group("OPS", "ops")).await;
+    // Lengths stay in the schema (in characters).
+    let long = "x".repeat(257);
+    refused(&f.db, &group(&long, &long)).await;
+    refused(&f.db, &group("", "")).await;
+    refused(
+        &f.db,
+        &format!("UPDATE users SET email = 'ab' WHERE id = '{}'", f.user.id),
+    )
+    .await;
+
+    // A provider still named by a membership can't be deleted: deleting or
+    // repointing one first drops / unmarks its memberships
+    // (`group_map::drop_owned`), which the FK now insists on.
+    let idp = Uuid::now_v7();
+    accepted(
+        &f.db,
+        &format!(
+            "INSERT INTO identity_providers (id, tenant_id, name, issuer, client_id, scopes, \
+             email_domains, allowed_tenants) VALUES ('{idp}', '{t}', 'Up', \
+             'https://up.example', 'c', '[]', '[]', '[]'); \
+             UPDATE group_members SET idp_id = '{idp}' WHERE user_id = '{}'",
+            f.user.id
+        ),
+    )
+    .await;
+    refused(
+        &f.db,
+        &format!("DELETE FROM identity_providers WHERE id = '{idp}'"),
+    )
+    .await;
+    accepted(
+        &f.db,
+        &format!(
+            "UPDATE group_members SET idp_id = NULL WHERE idp_id = '{idp}'; \
+             DELETE FROM identity_providers WHERE id = '{idp}'"
+        ),
+    )
+    .await;
+}
+
+/// The system tenant's slug history stays append-only through the only
+/// path that writes it: renaming back and forth keeps each slug's first
+/// row, and a regular tenant can't take one.
+#[tokio::test]
+async fn retired_slugs_accumulate_through_renames() {
+    let pg = common::start_postgres().await;
+    let conn = db::connect(&pg.url).await.unwrap();
+    let config = |slug: &'static str| {
+        common::config_with(
+            &pg.url,
+            common::PUBLIC_URL,
+            &[("SYSTEM_TENANT_SLUG", slug), ("SYSTEM_TENANT_RENAME", "1")],
+        )
+        .unwrap()
+    };
+    let opts = oauth_server::bootstrap::Options {
+        admin_email: Some("root@example.com".into()),
+        ..Default::default()
+    };
+    oauth_server::bootstrap::run(&conn, &config("root"), &opts)
+        .await
+        .unwrap();
+    let history = || async {
+        conn.query_all_raw(sea_orm::Statement::from_string(
+            conn.get_database_backend(),
+            "SELECT slug || '@' || retired_at::text AS row FROM retired_tenant_slugs ORDER BY slug",
+        ))
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.try_get::<String>("", "row").unwrap())
+        .collect::<Vec<_>>()
+    };
+    db::migrate_and_reconcile(&conn, &config("idp-main"))
+        .await
+        .unwrap();
+    let first = history().await;
+    assert_eq!(first.len(), 1);
+    db::migrate_and_reconcile(&conn, &config("root"))
+        .await
+        .unwrap();
+    db::migrate_and_reconcile(&conn, &config("idp-main"))
+        .await
+        .unwrap();
+    let after = history().await;
+    assert_eq!(after.len(), 2);
+    assert!(
+        after.contains(&first[0]),
+        "the first retirement is kept: {after:?}"
+    );
+    let err = directory::create_tenant(
+        &conn,
+        &config("idp-main"),
+        NewTenant {
+            slug: "root",
+            display_name: "Squatter",
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("reserved"), "{err}");
+}

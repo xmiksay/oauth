@@ -148,7 +148,7 @@ pub async fn insert(
         alg: Set(i32::try_from(reg.alg).context("COSE algorithm out of range")?),
         sign_count: Set(i64::from(reg.sign_count)),
         rp_id: Set(new.rp_id.to_owned()),
-        transports: Set(new.transports),
+        transports: Set(new.transports.into()),
         aaguid: Set(Uuid::from_bytes(reg.aaguid)),
         name: Set(new.name),
         backup_eligible: Set(reg.backup_eligible),

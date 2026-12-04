@@ -132,7 +132,8 @@ async fn startup_rewrites_stale_builtin_redirect_uris_before_ready() {
         .unwrap();
     // As M1a stored them: path-based on the apex.
     conn.execute_unprepared(
-        "UPDATE applications SET redirect_uris = ARRAY['https://id.example.test/contoso/admin/callback'] \
+        "UPDATE applications \
+         SET redirect_uris = '[\"https://id.example.test/contoso/admin/callback\"]' \
          WHERE client_id = 'admin-portal'",
     )
     .await

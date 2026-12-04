@@ -206,8 +206,8 @@ async fn user_email_is_unique_per_tenant_case_insensitively() {
     assert_eq!(found.email, "Ann@Example.com", "original casing is kept");
     assert!(found.password_hash.is_none());
 
-    // Non-ASCII case variants: the unique index and the lookup both use
-    // Postgres lower(), so they agree (the test image runs en_US.utf8).
+    // Non-ASCII case variants: the unique key and the lookup both compare
+    // `email_key` (`entity::fold::key`), so they agree.
     let zofie = directory::create_user(&conn, a.id, new_user("Žofie@Příklad.cz"))
         .await
         .unwrap();
@@ -346,6 +346,7 @@ async fn jwks_publishes_next_and_unexpired_retired_keys() {
             .unwrap();
         let mut row: signing_keys::ActiveModel = row.into();
         row.status = Set(KeyStatus::Retired);
+        row.slot = Set(KeyStatus::Retired.slot());
         row.retired_at = Set(Some(now));
         row.expires_at = Set(Some(expires_at));
         row.update(&conn).await.unwrap();

@@ -166,7 +166,7 @@ pub async fn submit(
         tx.row.auth_time = Some(Utc::now().fixed_offset());
         (vec![kind, "user".to_owned(), "mfa".to_owned()], None)
     };
-    tx.row.amr = amr;
+    tx.row.amr = amr.into();
     proceed(&ctx, tx, stage, next, &user).await
 }
 

@@ -10,6 +10,9 @@ pub struct Model {
     pub slug: String,
     pub tenant_id: Uuid,
     pub retired_at: DateTimeWithTimeZone,
+    /// Always `true`: with `tenant_id` it references the system tenant's
+    /// `(id, system_slot)`, so the database refuses any other tenant's row.
+    pub system_slot: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

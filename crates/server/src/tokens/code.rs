@@ -36,7 +36,7 @@ pub async fn issue_redirect(
         user_id: Set(session.user_id),
         session_id: Set(session.id),
         redirect_uri: Set(req.redirect_uri.clone()),
-        scopes: Set(scopes),
+        scopes: Set(scopes.into()),
         resource_application_id: Set(req.resource_id),
         nonce: Set(req.nonce.clone()),
         code_challenge: Set(req.code_challenge.clone()),

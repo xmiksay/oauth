@@ -306,8 +306,8 @@ pub async fn passkey(
     .await?;
     // Stored with the credential: should `proceed` fail, a retry goes on
     // through `enroll/continue` instead of registering another passkey.
-    tx.row.amr = tx::with_second_factor(&tx.row.amr, passkey::amr(&credential));
-    tx::set_amr(&txn, tx.row.id, LoginStage::MfaEnroll, tx.row.amr.clone()).await?;
+    tx.row.amr = tx::with_second_factor(&tx.row.amr, passkey::amr(&credential)).into();
+    tx::set_amr(&txn, tx.row.id, LoginStage::MfaEnroll, tx.row.amr.to_vec()).await?;
     txn.commit().await?;
     after_enrolment(&ctx, tx, &user).await
 }

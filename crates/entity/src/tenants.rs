@@ -20,6 +20,9 @@ pub struct Model {
     pub logout_revokes_refresh_tokens: bool,
     /// App admins may create client secrets without an expiry.
     pub allow_non_expiring_secrets: bool,
+    /// `Some(true)` on the system tenant, `None` elsewhere: its UNIQUE key
+    /// allows one system tenant (DB CHECK ties it to `is_system`).
+    pub system_slot: Option<bool>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

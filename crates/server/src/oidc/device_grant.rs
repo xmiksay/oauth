@@ -99,8 +99,8 @@ pub async fn grant(
 /// application → session → request, `backchannel::lock_user` /
 /// `backchannel::lock_apps`: redemption inserts a session for the user,
 /// deleting a user locks it before cascading here, and ending the approving
-/// session locks it before its FK clears the request's
-/// `approved_session_id`). The flag says whether that session is still live.
+/// session deletes the row this locks). The flag says whether that session
+/// is still live.
 async fn lock_request(
     state: &AppState,
     tenant_id: Uuid,
@@ -112,8 +112,8 @@ async fn lock_request(
 )> {
     // `user_id` and `approved_session_id` are set once, by the approval; the
     // user never changes, so a second attempt (approved between peek and
-    // lock) is always stable. The session may only be cleared meanwhile,
-    // which redemption refuses anyway.
+    // lock) is always stable. The session may only be cleared meanwhile (a
+    // revocation denying the request), which redemption refuses anyway.
     for _ in 0..2 {
         let peeked = device_flow::by_device_code(&state.db, tenant_id, device_code, false).await?;
         let user_id = peeked.as_ref().and_then(|r| r.user_id);
@@ -193,7 +193,7 @@ async fn redeem(
     let refresh = oidc.iter().any(|s| s == "offline_access").then(|| Refresh {
         family_id: Uuid::now_v7(),
         expires_at: now + Duration::seconds(i64::from(client.refresh_token_ttl_secs)),
-        scopes: row.scopes.clone(),
+        scopes: row.scopes.to_vec(),
         resource_app_id: row.resource_application_id,
     });
     // The session is how the user finds and signs out the device (My

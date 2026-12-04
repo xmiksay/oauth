@@ -191,6 +191,7 @@ mod tests {
             first_device_at: None,
             webauthn_handle: None,
             managed: false,
+            email_key: "ann@example.com".into(),
             created_at: now,
             updated_at: now,
         }

@@ -46,8 +46,9 @@ fn application(
         display_name: Set(name.to_owned()),
         client_type: Set(client_type),
         builtin: Set(true),
-        redirect_uris: Set(Vec::new()),
-        post_logout_redirect_uris: Set(Vec::new()),
+        redirect_uris: Set(Vec::new().into()),
+        post_logout_redirect_uris: Set(Vec::new().into()),
+        web_origins: Set(Vec::new().into()),
         identifier_uri: Set(None),
         access_token_format: Set(AccessTokenFormat::Jwt),
         signing_alg: Set(SigningAlg::Rs256),
@@ -113,7 +114,7 @@ pub async fn provision(
             value: Set(value.to_owned()),
             display_name: Set(name.to_owned()),
             description: Set(format!("{name} without a signed-in user")),
-            allowed_member_types: Set(vec![member_type::APPLICATION.to_owned()]),
+            allowed_member_types: Set(vec![member_type::APPLICATION.to_owned()].into()),
             ..Default::default()
         };
         insert(conn, role, "app role").await?;
@@ -122,8 +123,8 @@ pub async fn provision(
     for (client_id, name, area) in SPAS {
         let (redirect, post_logout) = spa_uris(config, &tenant.slug, area);
         let mut spa = application(tid, client_id, name, ClientType::Public);
-        spa.redirect_uris = Set(redirect);
-        spa.post_logout_redirect_uris = Set(post_logout);
+        spa.redirect_uris = Set(redirect.into());
+        spa.post_logout_redirect_uris = Set(post_logout.into());
         spa.refresh_token_ttl_secs = Set(SPA_REFRESH_TTL_SECS);
         let spa = insert(conn, spa, name).await?;
 
@@ -144,7 +145,8 @@ pub async fn provision(
             client_application_id: Set(spa.id),
             resource_application_id: Set(api.id),
             user_id: Set(None),
-            scopes: Set(vec![SCOPE_ACCESS_AS_USER.to_owned()]),
+            scopes: Set(vec![SCOPE_ACCESS_AS_USER.to_owned()].into()),
+            admin_grant: Set(crate::consent::admin_grant(None)),
             ..Default::default()
         };
         insert(conn, consent, "admin consent").await?;
@@ -174,12 +176,12 @@ pub async fn reconcile_all(conn: &impl ConnectionTrait, config: &Config) -> anyh
                 continue;
             };
             let (redirect, post_logout) = spa_uris(config, &tenant.slug, area);
-            if app.redirect_uris == redirect && app.post_logout_redirect_uris == post_logout {
+            if *app.redirect_uris == redirect && *app.post_logout_redirect_uris == post_logout {
                 continue;
             }
             let mut row: applications::ActiveModel = app.into();
-            row.redirect_uris = Set(redirect);
-            row.post_logout_redirect_uris = Set(post_logout);
+            row.redirect_uris = Set(redirect.into());
+            row.post_logout_redirect_uris = Set(post_logout.into());
             row.updated_at = Set(chrono::Utc::now().fixed_offset());
             row.update(conn)
                 .await

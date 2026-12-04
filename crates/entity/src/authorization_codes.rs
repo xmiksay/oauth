@@ -2,6 +2,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 // Debug is hand-written so secret material never reaches logs via `{:?}`.
 #[derive(Clone, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "authorization_codes")]
@@ -16,12 +18,12 @@ pub struct Model {
     pub session_id: Uuid,
     pub redirect_uri: String,
     /// Granted scopes: OIDC scopes plus the resource's scope values.
-    pub scopes: Vec<String>,
+    pub scopes: StringList,
     pub resource_application_id: Option<Uuid>,
     pub nonce: Option<String>,
     /// PKCE S256 challenge.
     pub code_challenge: String,
-    pub amr: Vec<String>,
+    pub amr: StringList,
     pub auth_time: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,

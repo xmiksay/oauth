@@ -12,7 +12,7 @@ mod http;
 
 use anyhow::Context;
 use entity::{applications, enums::ClientType};
-use sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::oidc::redirect;
@@ -105,7 +105,7 @@ pub fn origin_of(redirect_uri: &str, allow_localhost: bool) -> Option<String> {
 /// The app's effective allowed origins: explicit first, then (public
 /// clients only — the SPAs) its redirect URIs' origins, deduplicated.
 pub fn effective_origins(app: &applications::Model) -> Vec<String> {
-    let mut out = app.web_origins.clone();
+    let mut out = app.web_origins.to_vec();
     if app.client_type == ClientType::Public {
         let localhost = app.allow_localhost_redirect;
         for origin in app
@@ -135,27 +135,10 @@ pub async fn tenant_allows(
     if check_origin(origin, true).is_err() {
         return Ok(false);
     }
-    // Unauthenticated callers choose `origin`, so let SQL return only rows
-    // that can allow it: an explicit entry, or a public client with a
-    // redirect URI starting with it (`starts_with`: a literal prefix, no
-    // pattern). `origin_of` only lowercases the authority and drops a
-    // default port, so every URI whose origin matches has it as a
-    // case-insensitive prefix; `allows` below stays the exact check.
+    // The lists are JSON (portable, not searchable in SQL), so the tenant's
+    // apps are matched here; `allows` is the exact check either way.
     let apps = applications::Entity::find()
         .filter(applications::Column::TenantId.eq(tenant_id))
-        .filter(
-            Condition::any()
-                .add(Expr::cust_with_values("$1 = ANY(web_origins)", [origin]))
-                .add(
-                    Condition::all()
-                        .add(applications::Column::ClientType.eq(ClientType::Public))
-                        .add(Expr::cust_with_values(
-                            "EXISTS (SELECT 1 FROM unnest(redirect_uris) AS r(uri) \
-                             WHERE starts_with(lower(r.uri), $1))",
-                            [origin],
-                        )),
-                ),
-        )
         .all(conn)
         .await
         .context("loading the tenant's allowed origins")?;
@@ -248,7 +231,7 @@ mod tests {
     #[test]
     fn localhost_redirect_origins_only_for_opted_in_apps() {
         let mut public = app(ClientType::Public, &[]);
-        public.redirect_uris = vec!["http://localhost:8250/cb".into()];
+        public.redirect_uris = vec!["http://localhost:8250/cb".into()].into();
         assert!(effective_origins(&public).is_empty());
         public.allow_localhost_redirect = true;
         assert_eq!(effective_origins(&public), ["http://localhost:8250"]);
@@ -268,8 +251,9 @@ mod tests {
             redirect_uris: vec![
                 "https://spa.example/cb".into(),
                 "https://spa.example/b".into(),
-            ],
-            post_logout_redirect_uris: vec!["https://bye.example/".into()],
+            ]
+            .into(),
+            post_logout_redirect_uris: vec!["https://bye.example/".into()].into(),
             web_origins: explicit.iter().map(|s| (*s).to_owned()).collect(),
             identifier_uri: None,
             access_token_format: AccessTokenFormat::Jwt,

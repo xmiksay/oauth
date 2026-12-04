@@ -4,7 +4,7 @@
 //!    old, a `next` key is generated and published in JWKS (not signing).
 //! 2. Once the next key has been published for `KEY_PREPUBLISH_HOURS`, the
 //!    active key is retired and the next one activated — in that order, in
-//!    one transaction, because the partial unique indexes allow one active
+//!    one transaction, because the UNIQUE key on `slot` allows one active
 //!    key per (tenant, alg) at every statement.
 //! 3. The retired key stays in JWKS until `expires_at` = retirement + the
 //!    tenant's longest access-token TTL + 1 h, so every token it signed can
@@ -179,6 +179,7 @@ async fn set_status(
     };
     signing_keys::Entity::update_many()
         .col_expr(signing_keys::Column::Status, Expr::value(status))
+        .col_expr(signing_keys::Column::Slot, Expr::value(status.slot()))
         .col_expr(column, Expr::value(now))
         .col_expr(signing_keys::Column::ExpiresAt, Expr::value(expires_at))
         .filter(signing_keys::Column::Id.eq(id))
@@ -234,6 +235,7 @@ mod tests {
             activated_at: (status == KeyStatus::Active).then_some(created),
             retired_at: None,
             expires_at: None,
+            slot: status.slot(),
         }
     }
 

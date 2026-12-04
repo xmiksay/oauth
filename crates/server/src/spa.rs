@@ -73,7 +73,7 @@ fn with_metas(html: &str, tenant: Option<&str>) -> String {
     html.replacen("</head>", &format!("{metas}</head>"), 1)
 }
 
-/// Values are escaped although slugs are `[a-z0-9-]` (DB CHECK) and the
+/// Values are escaped although slugs are `[a-z0-9-]` (`slug::validate`) and the
 /// build is semver + hex: a later source must not be able to break out of
 /// the attribute.
 fn meta(name: &str, content: &str) -> String {

@@ -140,6 +140,7 @@ pub async fn insert_at(
         kid: Set(key.kid.clone()),
         alg: Set(key.alg),
         status: Set(status),
+        slot: Set(status.slot()),
         private_key_enc: Set(wrap::seal(master_key, &aad, &key.private_der)?),
         public_jwk: Set(key.public_jwk.clone()),
         activated_at: Set((status == KeyStatus::Active).then_some(now)),
@@ -253,6 +254,7 @@ mod tests {
             activated_at: None,
             retired_at: None,
             expires_at: None,
+            slot: Some(KeyStatus::Active),
         }
     }
 

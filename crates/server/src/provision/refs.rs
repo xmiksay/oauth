@@ -8,16 +8,13 @@ use std::collections::{BTreeSet, HashSet};
 
 use anyhow::bail;
 use entity::applications;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    sea_query::{Expr, Func},
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 use super::{ctx::Ctx, spec::Spec};
 use crate::directory;
 
 fn fold(name: &str) -> String {
-    name.trim().to_lowercase()
+    entity::fold::key(name.trim())
 }
 
 fn deleted(what: &str, name: &str) -> anyhow::Error {
@@ -74,17 +71,15 @@ pub fn principals(spec: &Spec) -> Principals<'_> {
     }
 }
 
-/// `names` as the lookups match them: trimmed, then lowercased by Postgres
-/// (`lower($1)`, as `find_user_by_email` / `Ctx::find_group` do; Rust's
-/// `to_lowercase` disagrees with it on e.g. `İ` or a final sigma, so a
-/// name lowercased in Rust could resolve in the lookup yet never be
-/// locked). Drops the names that can't be stored (Postgres rejects NUL in
-/// a parameter).
-pub fn lowered(names: &BTreeSet<&str>) -> Vec<Expr> {
+/// `names` as the lookups match them: the normalized keys (`fold`, as
+/// `find_user_by_email` / `Ctx::find_group` compute them against
+/// `users.email_key` / `groups.display_name_key`). Drops the names that
+/// can't be stored (Postgres rejects NUL in a parameter).
+pub fn keys(names: &BTreeSet<&str>) -> Vec<String> {
     names
         .iter()
         .filter(|n| !n.chars().any(char::is_control))
-        .map(|n| Func::lower(Expr::val(n.trim())).into())
+        .map(|n| fold(n))
         .collect()
 }
 
@@ -150,7 +145,6 @@ pub async fn check(conn: &impl ConnectionTrait, cx: &Ctx, spec: &Spec) -> anyhow
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::sea_query::{Alias, ExprTrait, PostgresQueryBuilder, Query};
 
     use super::*;
     use crate::provision::parse;
@@ -197,15 +191,12 @@ admin_consents: [{ client: web, resource: api }]
     }
 
     #[test]
-    fn names_are_lowered_by_postgres_like_lookups() {
+    fn names_become_the_stored_keys_like_lookups() {
         let names = BTreeSet::from([" Ann@Example.com", "ΟΜΑΣ", "bad\0@x", "b@x"]);
-        let lowered = lowered(&names);
-        assert_eq!(lowered.len(), 3);
-        let mut sql = Query::select();
-        sql.expr(Expr::expr(Expr::col(Alias::new("c"))).is_in(lowered));
+        let keys = keys(&names);
         assert_eq!(
-            sql.to_string(PostgresQueryBuilder),
-            r#"SELECT "c" IN (LOWER('Ann@Example.com'), LOWER('b@x'), LOWER('ΟΜΑΣ'))"#
+            keys,
+            ["ann@example.com", "b@x", entity::fold::key("ΟΜΑΣ").as_str()]
         );
     }
 }

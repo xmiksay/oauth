@@ -116,7 +116,7 @@ pub(crate) async fn insert_role(
         value: Set(new.value),
         display_name: Set(new.display_name),
         description: Set(new.description),
-        allowed_member_types: Set(new.allowed_member_types),
+        allowed_member_types: Set(new.allowed_member_types.into()),
         managed: Set(managed),
         ..Default::default()
     };
@@ -145,7 +145,7 @@ pub(crate) fn update_role_fields(
         fields.push("description");
     }
     if let Some(types) = allowed_member_types
-        && set_changed(&mut row.allowed_member_types, types)
+        && set_changed(&mut row.allowed_member_types, types.into())
     {
         fields.push("allowed_member_types");
     }

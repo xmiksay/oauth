@@ -60,7 +60,7 @@ pub fn assert_cors(headers: &HeaderMap, allowed: Option<&str>, what: &str) {
 pub async fn fixture() -> Fixture {
     let f = Fixture::new().await;
     let mut web: applications::ActiveModel = f.web.clone().into();
-    web.web_origins = Set(vec![WEB_ORIGIN.into()]);
+    web.web_origins = Set(vec![WEB_ORIGIN.into()].into());
     web.update(&f.db).await.unwrap();
     f
 }

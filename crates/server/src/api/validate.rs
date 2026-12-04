@@ -100,7 +100,7 @@ pub fn redirect_uris(uris: &[String], what: &str, allow_localhost: bool) -> AppR
 
 /// A Back-Channel Logout URI: absolute `https` (plain `http` only to a
 /// loopback host in development, `federation::urls`), no fragment, at
-/// most 2048 bytes (also a DB CHECK). Host names resolving to non-public
+/// most 2048 bytes (the schema leaves lengths to us). Host names resolving to non-public
 /// addresses are refused when delivering (`federation::resolve`).
 pub fn backchannel_logout_uri(uri: &str, allow_http_loopback: bool) -> AppResult<()> {
     if uri.is_empty()
@@ -116,7 +116,7 @@ pub fn backchannel_logout_uri(uri: &str, allow_http_loopback: bool) -> AppResult
 }
 
 /// Allowed web (CORS) origins: each [`cors::validate_origin`], no
-/// duplicates, at most [`MAX_REDIRECT_URIS`] (also a DB CHECK).
+/// duplicates, at most [`MAX_REDIRECT_URIS`] (only enforced here).
 pub fn web_origins(origins: &[String]) -> AppResult<()> {
     if origins.len() > MAX_REDIRECT_URIS {
         return Err(bad(format!(
@@ -132,7 +132,7 @@ pub fn web_origins(origins: &[String]) -> AppResult<()> {
     Ok(())
 }
 
-/// RFC 6749 §3.3 scope-token characters (mirrors the DB CHECK).
+/// RFC 6749 §3.3 scope-token characters (only enforced here).
 pub(super) fn scope_token_chars(value: &str) -> bool {
     value
         .bytes()
@@ -140,8 +140,8 @@ pub(super) fn scope_token_chars(value: &str) -> bool {
 }
 
 /// `identifier_uri` (the audience). `api://X` only for the app's own
-/// `client_id` (DB CHECK `applications_api_uri_is_own_client_id`), with a
-/// lowercase scheme; otherwise an `https://` URI. Scope strings are
+/// `client_id` (only enforced here; `client_id` never changes after
+/// creation, so checking on write covers it), with a lowercase scheme; otherwise an `https://` URI. Scope strings are
 /// `{identifier_uri}/{value}`, so it must consist of scope-token
 /// characters and not end in `/`.
 pub fn identifier_uri(uri: &str, own_client_id: &str) -> AppResult<()> {
@@ -377,6 +377,7 @@ mod tests {
         }
         // Roles may be named like OIDC scopes; they never mix with them.
         assert!(permission_value("email", "role").is_ok());
+        assert!(permission_value(&"x".repeat(120), "role").is_ok());
     }
 
     #[test]

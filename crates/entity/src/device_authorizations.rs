@@ -3,6 +3,8 @@
 
 use sea_orm::entity::prelude::*;
 
+use crate::StringList;
+
 use crate::enums::DeviceStatus;
 
 // Debug is hand-written so secret material never reaches logs via `{:?}`.
@@ -19,13 +21,13 @@ pub struct Model {
     /// SHA-256 of the normalised user code; unique per tenant.
     pub user_code_hash: Vec<u8>,
     /// Requested scopes: OIDC scopes plus the resource's scope values.
-    pub scopes: Vec<String>,
+    pub scopes: StringList,
     pub resource_application_id: Option<Uuid>,
     pub status: DeviceStatus,
     /// Who approved or denied it.
     pub user_id: Option<Uuid>,
     /// Of the approving sign-in.
-    pub amr: Vec<String>,
+    pub amr: StringList,
     pub auth_time: Option<DateTimeWithTimeZone>,
     /// The browser session that approved; cleared when it ends (FK `SET
     /// NULL`), and redemption refuses an approval without it.

@@ -225,7 +225,7 @@ async fn continue_as(
         None
     };
     tx.row.user_id = Some(user.id);
-    tx.row.amr = policy::amr(trusted);
+    tx.row.amr = policy::amr(trusted).into();
     // The upstream's `auth_time` (when it reported one) is when the user
     // authenticated; local `max_age` checks then measure from it.
     let now = Utc::now();

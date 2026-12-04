@@ -174,30 +174,20 @@ pub fn enroll_key(user_id: Uuid) -> String {
     format!("enroll:{user_id}")
 }
 
-/// The account bucket of an email that resolved to no user: lower-cased by
-/// Postgres `lower()` — the same function the user lookup and the unique
-/// index use — so the two can never disagree on non-ASCII case folding.
+/// The account bucket of an email that resolved to no user: folded like the
+/// user lookup and `users.email_key` (`entity::fold::key`), so the two can
+/// never disagree on non-ASCII case folding.
 /// Unknown and known accounts limit identically, so the bucket kind reveals
 /// nothing about whether an account exists. The email must not contain
 /// control characters (the password step rejects those up front).
-pub async fn email_key(conn: &impl ConnectionTrait, email: &str) -> anyhow::Result<String> {
-    Ok(format!("acct-email:{}", lowered_email(conn, email).await?))
+pub fn email_key(email: &str) -> String {
+    format!("acct-email:{}", lowered_email(email))
 }
 
-/// An email as the user lookup normalises it (trim + Postgres `lower()`);
+/// An email as the user lookup normalises it (trim + `entity::fold::key`);
 /// callers reject control characters before resolving the account at all.
-pub async fn lowered_email(conn: &impl ConnectionTrait, email: &str) -> anyhow::Result<String> {
-    let email = email.trim().to_owned();
-    let row = conn
-        .query_one_raw(Statement::from_sql_and_values(
-            conn.get_database_backend(),
-            "SELECT lower($1) AS email",
-            [email.into()],
-        ))
-        .await
-        .context("normalizing email for rate limiting")?
-        .context("lower() returned no row")?;
-    row.try_get("", "email").context("reading lowered email")
+pub fn lowered_email(email: &str) -> String {
+    entity::fold::key(email.trim())
 }
 
 /// Counts one attempt. `Err(retry_after_secs)` when over the limit.
