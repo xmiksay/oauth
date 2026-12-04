@@ -15,7 +15,7 @@ use oauth_server::{
     jobs::{outbox::Report, sweeper},
     mail::{MailError, links},
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, QueryOrder, TransactionTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, QueryOrder};
 use serde_json::json;
 
 const ANN: &str = "ann@example.com";
@@ -36,7 +36,7 @@ async fn queue_reset(f: &Fixture) {
 #[tokio::test]
 async fn a_rolled_back_action_sends_nothing() {
     let f = Fixture::with_email().await;
-    let txn = f.db.begin().await.unwrap();
+    let txn = oauth_server::db::begin(&f.db).await.unwrap();
     links::send(
         &txn,
         &f.config,
@@ -145,13 +145,8 @@ async fn permanent_failures_die_at_once_and_old_rows_are_swept() {
         Report::default()
     );
     // The sweeper removes expired outbox rows and email tokens.
-    sea_orm::ConnectionTrait::execute_unprepared(
-        &f.db,
-        "UPDATE outbox SET expires_at = now() - interval '1 second'; \
-         UPDATE email_tokens SET expires_at = now() - interval '1 second'",
-    )
-    .await
-    .unwrap();
+    crate::common::rows::expire(&f.db, "outbox", None).await;
+    crate::common::rows::expire(&f.db, "email_tokens", None).await;
     let report = sweeper::run_once(&f.db).await.unwrap().unwrap();
     let swept = |t: &str| report.iter().find(|(n, _)| *n == t).unwrap().1;
     assert_eq!((swept("outbox"), swept("email_tokens")), (2, 1));

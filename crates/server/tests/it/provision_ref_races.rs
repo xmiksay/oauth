@@ -23,7 +23,7 @@ use oauth_server::{
     consent,
     provision::{self, Options, Report},
 };
-use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm::{ActiveModelTrait, EntityTrait};
 use serde_json::Value;
 
 async fn apply(f: &Fixture, yaml: &str) -> anyhow::Result<Report> {
@@ -42,16 +42,25 @@ async fn apply(f: &Fixture, yaml: &str) -> anyhow::Result<Report> {
 /// `delete` starts once apply waits for it, and the holder commits once
 /// the delete waits too.
 async fn race(f: &Fixture, yaml: &str, token: &str, path: &str) -> (Report, StatusCode, Value) {
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM app_scopes WHERE application_id = $1 AND value = 'Ledger.Read' \
-             FOR UPDATE",
-            [f.ledger.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        entity::app_scopes::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_scopes::Column::ApplicationId,
+                f.ledger.id,
+            ))
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_scopes::Column::Value,
+                "Ledger.Read",
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::Update)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     let deleting = async {
         wait_for_lock_waiter(&f.db).await;
         let delete = call(&f.app, Method::DELETE, path, Some(token), None);
@@ -82,6 +91,9 @@ applications:
 
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_referenced_app_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     let f = Fixture::new().await;
     // `orders` is neither declared nor managed; apply locks the existing
     // admin grant `web-app` → `orders` it declares, then adds a required
@@ -169,6 +181,9 @@ role_assignments:
 
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_referenced_user_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     race_user_delete("").await;
 }
 
@@ -176,6 +191,9 @@ async fn apply_racing_the_deletion_of_a_referenced_user_does_not_deadlock() {
 /// never writes her row before the role assignment's FK check.
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_declared_unchanged_user_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     race_user_delete("users: [{ email: ann@example.com, display_name: Test User }]\n").await;
 }
 
@@ -228,6 +246,9 @@ role_assignments:
 
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_declared_unchanged_group_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     race_group_delete("Approvers").await;
 }
 
@@ -236,5 +257,8 @@ async fn apply_racing_the_deletion_of_a_declared_unchanged_group_does_not_deadlo
 /// (both compare `entity::fold::key`).
 #[tokio::test]
 async fn apply_racing_the_deletion_of_a_non_ascii_group_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     race_group_delete("ΟΜΑΣ").await;
 }

@@ -151,7 +151,7 @@ fn oauth(db_url: &str, args: &[&str]) -> Output {
 #[tokio::test]
 async fn the_binary_prints_one_object_on_stdout_and_logs_on_stderr() {
     // Unmigrated: the migrations' logs must not reach stdout either.
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let args = ["bootstrap", "--admin-email", EMAIL, "--output", "json"];
     let out = oauth(&pg.url, &args);
     let stderr = String::from_utf8_lossy(&out.stderr);

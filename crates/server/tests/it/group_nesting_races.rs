@@ -9,7 +9,6 @@ use crate::common::{
 };
 use axum::http::StatusCode;
 use oauth_server::directory::{DirectoryError, nesting};
-use sea_orm::TransactionTrait;
 
 #[tokio::test]
 async fn an_opposite_edge_waits_for_the_first_and_then_fails() {
@@ -18,7 +17,7 @@ async fn an_opposite_edge_waits_for_the_first_and_then_fails() {
     let (a, b) = (group(&f, &token, "A").await, group(&f, &token, "B").await);
     let tenant = f.tenant.id;
 
-    let first = f.db.begin().await.unwrap();
+    let first = oauth_server::db::begin(&f.db).await.unwrap();
     nesting::lock(&first, tenant).await.unwrap();
     assert!(
         nesting::insert_edge(&first, tenant, a, b, false)
@@ -27,7 +26,7 @@ async fn an_opposite_edge_waits_for_the_first_and_then_fails() {
     );
     let db = f.db.clone();
     let second = tokio::spawn(async move {
-        let txn = db.begin().await.unwrap();
+        let txn = oauth_server::db::begin(&db).await.unwrap();
         nesting::lock(&txn, tenant).await.unwrap();
         let out = nesting::insert_edge(&txn, tenant, b, a, false).await;
         txn.commit().await.unwrap();

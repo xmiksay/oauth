@@ -14,9 +14,7 @@ use oauth_server::{
     authn::rate_limit,
     jobs::{self, rotation, sweeper},
 };
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
 async fn key_counts(f: &Fixture) -> (u64, u64, u64) {
     let count = |status| {
@@ -107,7 +105,10 @@ async fn key_rotation_publishes_activates_and_retires() {
         .await;
 
     // Another replica holding the lock makes this one skip.
-    let holder = f.db.begin().await.unwrap();
+    crate::common::require_postgres!(
+        "the replica part: SQLite is single-instance and try_take always succeeds"
+    );
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
     assert!(
         jobs::try_lock(&f.db, &holder, jobs::ROTATION_LOCK)
             .await
@@ -180,11 +181,7 @@ async fn sweeper_deletes_expired_rows() {
         "refresh_tokens",
         "rate_limit_buckets",
     ] {
-        f.db.execute_unprepared(&format!(
-            "UPDATE {table} SET expires_at = now() - interval '1 second'"
-        ))
-        .await
-        .unwrap();
+        crate::common::rows::expire(&f.db, table, None).await;
     }
     let report = sweeper::run_once(&f.db).await.unwrap().unwrap();
     let swept: u64 = report.iter().map(|(_, n)| n).sum();

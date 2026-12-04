@@ -13,7 +13,7 @@ use oauth_server::{
     backchannel::{self, Ended},
     tokens::refresh,
 };
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -43,7 +43,7 @@ async fn redeem(f: &Fixture, code: &str) -> (StatusCode, Value) {
 
 /// The first step of `oidc::logout::end_session`: the session locked.
 async fn begin_logout(f: &Fixture, sid: Uuid) -> DatabaseTransaction {
-    let txn = f.db.begin().await.unwrap();
+    let txn = oauth_server::db::begin(&f.db).await.unwrap();
     backchannel::queue(&txn, &f.config.master_key, f.tenant.id, Ended::Session(sid))
         .await
         .unwrap();
@@ -115,7 +115,7 @@ async fn logout_waits_for_a_redemption_holding_the_session() {
     let f = Fixture::new().await;
     set_uri(&f, Some(RP)).await;
     let (_browser, _code, sid) = code(&f).await;
-    let redemption = f.db.begin().await.unwrap();
+    let redemption = oauth_server::db::begin(&f.db).await.unwrap();
     assert!(
         backchannel::record_client(&redemption, f.tenant.id, f.user.id, sid, f.web.id)
             .await

@@ -9,7 +9,8 @@ use axum::http::{Method, StatusCode};
 use entity::audit_events;
 use entity::enums::DirectoryRole::GlobalAdmin;
 use oauth_server::jobs::sweeper;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::QueryOrder;
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -68,13 +69,28 @@ async fn sign_ins_are_audited_and_old_events_swept() {
 
     // Retention: rows older than the tenant's audit_retention_days go.
     let total = audit_events::Entity::find().count(&f.db).await.unwrap();
-    f.db.execute_unprepared(
-        "UPDATE tenants SET audit_retention_days = 30; \
-         UPDATE audit_events SET at = now() - interval '31 days' \
-         WHERE id = (SELECT id FROM audit_events ORDER BY id LIMIT 1)",
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::AuditRetentionDays,
+            sea_orm::sea_query::Expr::value(30),
+        )
+        .exec(&f.db)
+        .await
+        .unwrap();
+    let oldest = audit_events::Entity::find()
+        .order_by_asc(audit_events::Column::Id)
+        .one(&f.db)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::common::rows::backdate(
+        &f.db,
+        "audit_events",
+        "at",
+        chrono::Duration::days(31),
+        Some(oldest.id),
     )
-    .await
-    .unwrap();
+    .await;
     let report = sweeper::run_once(&f.db).await.unwrap().unwrap();
     assert!(report.contains(&("audit_events", 1)), "{report:?}");
     assert_eq!(

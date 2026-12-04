@@ -21,7 +21,8 @@ use oauth_server::{
     bootstrap,
     directory::{self, password},
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::ActiveModelTrait;
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -242,10 +243,14 @@ async fn a_tenant_whose_slug_is_now_invalid_cannot_be_re_enabled() {
         .unwrap();
     let token = mint_user_token(&f.db, &f.config, &system, &root).await;
     // An M1a-era tenant, disabled so the server could start.
-    f.db.execute_unprepared(
-        "INSERT INTO tenants (id, slug, display_name, disabled) \
-         VALUES (gen_random_uuid(), 'www', 'W', true)",
-    )
+    entity::tenants::ActiveModel {
+        id: sea_orm::ActiveValue::Set(uuid::Uuid::now_v7()),
+        slug: sea_orm::ActiveValue::Set("www".into()),
+        display_name: sea_orm::ActiveValue::Set("W".into()),
+        disabled: sea_orm::ActiveValue::Set(true),
+        ..Default::default()
+    }
+    .insert(&f.db)
     .await
     .unwrap();
     let www = directory::find_tenant_by_slug(&f.db, "www")

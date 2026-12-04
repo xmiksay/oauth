@@ -13,7 +13,7 @@ use entity::{audit_events, email_tokens, enums::DirectoryRole, enums::EmailToken
 use oauth_server::mail::links;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, TransactionTrait,
+    QueryFilter,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -85,11 +85,14 @@ async fn invitee(f: &Fixture, token: &str) -> (Uuid, String, String) {
 
 #[tokio::test]
 async fn reset_answers_before_any_account_dependent_work() {
+    crate::common::require_postgres!(
+        "holds a table lock while requests run; SQLite's write lock covers the whole database"
+    );
     let f = Fixture::with_email().await;
     f.verify(&f.user).await;
     // While email_tokens is locked, any account-dependent step of the
     // request would block; the answer must not wait for it.
-    let lock = f.db.begin().await.unwrap();
+    let lock = oauth_server::db::begin(&f.db).await.unwrap();
     lock.execute_unprepared("LOCK TABLE email_tokens IN ACCESS EXCLUSIVE MODE")
         .await
         .unwrap();
@@ -352,9 +355,7 @@ async fn swept_devices_do_not_silence_the_sign_in_notice() {
     f.browser().login_for_code(&url, ANN).await;
     assert!(f.deliver().await.is_empty(), "first sign-in ever");
     // A year idle: the sweeper removed every device record.
-    f.db.execute_unprepared("DELETE FROM known_devices")
-        .await
-        .unwrap();
+    crate::common::rows::clear(&f.db, "known_devices").await;
     f.browser().login_for_code(&url, ANN).await;
     let mails = f.deliver().await;
     assert!(only_to(&mails, ANN).subject.contains("New sign-in"));

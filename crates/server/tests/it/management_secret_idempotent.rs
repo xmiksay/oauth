@@ -8,7 +8,8 @@ use crate::common::{
 };
 use axum::http::{Method, StatusCode};
 use entity::client_secrets;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::ActiveModelTrait;
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -119,14 +120,25 @@ async fn a_repeat_succeeds_at_the_cap() {
     let (st, created) = post(&f, &token, &path, json!({ "secret": SUPPLIED })).await;
     assert_eq!(st, StatusCode::CREATED);
     // Fill up to the cap of 50 with other secrets.
-    f.db.execute_unprepared(&format!(
-        "INSERT INTO client_secrets (id, tenant_id, application_id, secret_hash, hint) \
-         SELECT gen_random_uuid(), tenant_id, application_id, sha256(g::text::bytea), 'xxx' \
-         FROM client_secrets, generate_series(1, 49) g WHERE id = '{}'",
-        created["id"].as_str().unwrap()
-    ))
-    .await
-    .unwrap();
+    let first: uuid::Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    let first = entity::client_secrets::Entity::find_by_id(first)
+        .one(&f.db)
+        .await
+        .unwrap()
+        .unwrap();
+    for g in 1..=49 {
+        entity::client_secrets::ActiveModel {
+            id: sea_orm::ActiveValue::Set(uuid::Uuid::now_v7()),
+            tenant_id: sea_orm::ActiveValue::Set(first.tenant_id),
+            application_id: sea_orm::ActiveValue::Set(first.application_id),
+            secret_hash: sea_orm::ActiveValue::Set(oauth_server::secret::hash(&g.to_string())),
+            hint: sea_orm::ActiveValue::Set("xxx".into()),
+            ..Default::default()
+        }
+        .insert(&f.db)
+        .await
+        .unwrap();
+    }
     assert_eq!(rows(&f, app_id).await, 50);
 
     let (st, body) = post(&f, &token, &path, json!({ "secret": OTHER })).await;
@@ -144,12 +156,14 @@ async fn an_expired_match_is_a_conflict() {
     let (app_id, path) = new_app(&f, &token, "deployer").await;
     let (st, created) = post(&f, &token, &path, json!({ "secret": SUPPLIED })).await;
     assert_eq!(st, StatusCode::CREATED);
-    f.db.execute_unprepared(&format!(
-        "UPDATE client_secrets SET expires_at = now() - interval '1 day' WHERE id = '{}'",
-        created["id"].as_str().unwrap()
-    ))
-    .await
-    .unwrap();
+    crate::common::rows::backdate(
+        &f.db,
+        "client_secrets",
+        "expires_at",
+        chrono::Duration::days(1),
+        Some(created["id"].as_str().unwrap().parse().unwrap()),
+    )
+    .await;
 
     let (st, body) = post(&f, &token, &path, json!({ "secret": SUPPLIED })).await;
     assert_eq!(st, StatusCode::CONFLICT, "{body}");

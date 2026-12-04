@@ -9,7 +9,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use entity::enums::DirectoryRole::{ApplicationAdmin, GlobalAdmin, UserAdmin};
 use oauth_server::directory::{self, NewTenant, builtin_apps};
-use sea_orm::ConnectionTrait;
+use sea_orm::{EntityTrait, QueryFilter};
 use serde_json::{Value, json};
 
 const USERS: &str = "/api/v1/users";
@@ -284,11 +284,18 @@ async fn tokens_are_bound_to_tenant_audience_scope_and_user_state() {
     );
 
     // Opaque management tokens work too, and die with revocation.
-    f.db.execute_unprepared(
-        "UPDATE applications SET access_token_format = 'opaque' WHERE client_id = 'management-api'",
-    )
-    .await
-    .unwrap();
+    entity::applications::Entity::update_many()
+        .col_expr(
+            entity::applications::Column::AccessTokenFormat,
+            sea_orm::sea_query::Expr::value(entity::enums::AccessTokenFormat::Opaque),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::applications::Column::ClientId,
+            "management-api",
+        ))
+        .exec(&f.db)
+        .await
+        .unwrap();
     let opaque = mint_user_token(&f.db, &f.config, &f.tenant, &ga).await;
     assert!(!opaque.contains('.'), "opaque token expected");
     assert_eq!(

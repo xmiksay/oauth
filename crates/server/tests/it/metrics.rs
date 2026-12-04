@@ -66,7 +66,9 @@ async fn requests_are_counted_with_bounded_labels() {
     );
     // The route template, never the raw path.
     assert!(body.contains(r#"path="/admin/{*rest}""#), "{body}");
-    assert!(!body.contains("users"), "{body}");
+    // (Not just "users": the recorder is process-global and other tests'
+    // requests, e.g. `/api/v1/users/{id}/…`, land in it too.)
+    assert!(!body.contains("/admin/users"), "{body}");
     // Fallback traffic is recorded under one bounded path value.
     assert!(
         body.contains(r#"http_requests_total{method="GET",path="unmatched",status="404"} 1"#),

@@ -9,7 +9,8 @@ use entity::{
     audit_events,
     enums::DirectoryRole::{GlobalAdmin, UserAdmin},
 };
-use sea_orm::{ConnectionTrait, EntityTrait};
+use sea_orm::EntityTrait;
+use sea_orm::QueryFilter;
 use serde_json::json;
 
 const USERS: &str = "/api/v1/users";
@@ -56,12 +57,18 @@ async fn last_global_admin_cannot_be_removed() {
 
     // A disabled second admin doesn't count; an enabled one does.
     let second = user_with_roles(&f.db, f.tenant.id, "ga2@example.com", &[GlobalAdmin]).await;
-    f.db.execute_unprepared(&format!(
-        "UPDATE users SET disabled = true WHERE id = '{}'",
-        second.id
-    ))
-    .await
-    .unwrap();
+    entity::users::Entity::update_many()
+        .col_expr(
+            entity::users::Column::Disabled,
+            sea_orm::sea_query::Expr::value(true),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::users::Column::Id,
+            second.id,
+        ))
+        .exec(&f.db)
+        .await
+        .unwrap();
     let (st, _) = call(
         &f.app,
         Method::DELETE,

@@ -274,7 +274,7 @@ async fn re_running_with_read_downgrades_the_app() {
 
 #[tokio::test]
 async fn bootstrap_creates_a_regular_tenant_with_its_admin() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let config = common::test_config(&pg.url, common::PUBLIC_URL);
     let opts = |tenant: &str| Options {

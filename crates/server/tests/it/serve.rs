@@ -10,6 +10,7 @@ use oauth_server::{
     db,
     serve::{self, Listeners},
 };
+use sea_orm::ActiveModelTrait;
 use sea_orm::ConnectionTrait;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -46,7 +47,7 @@ async fn http_status(addr: SocketAddr, path: &str) -> u16 {
 
 #[tokio::test]
 async fn serves_before_migrating_and_turns_ready_after() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     // Simulate another replica mid-migration.
     let holder = common::hold_migration_lock(&conn).await;
@@ -129,13 +130,14 @@ async fn startup_rewrites_stale_builtin_redirect_uris_before_ready() {
         .await
         .unwrap();
     // As M1a stored them: path-based on the apex.
-    conn.execute_unprepared(
-        "UPDATE applications \
-         SET redirect_uris = '[\"https://id.example.test/contoso/admin/callback\"]' \
-         WHERE client_id = 'admin-portal'",
-    )
-    .await
-    .unwrap();
+    let mut app: entity::applications::ActiveModel =
+        common::mgmt::app_by_client_id(&conn, tenant.id, "admin-portal")
+            .await
+            .into();
+    app.redirect_uris = sea_orm::ActiveValue::Set(
+        vec!["https://id.example.test/contoso/admin/callback".to_owned()].into(),
+    );
+    app.update(&conn).await.unwrap();
     serve_until_ready(conn.clone(), config).await;
     let app = common::mgmt::app_by_client_id(&conn, tenant.id, "admin-portal").await;
     assert_eq!(
@@ -146,7 +148,8 @@ async fn startup_rewrites_stale_builtin_redirect_uris_before_ready() {
 
 #[tokio::test]
 async fn migration_failure_stops_the_server_with_an_error() {
-    let pg = common::start_postgres().await;
+    crate::common::require_postgres!("needs a Postgres login role without DDL rights");
+    let pg = common::start_db().await;
     let admin = db::connect(&pg.url).await.unwrap();
     // PG15+ already withholds CREATE on `public` from PUBLIC; be explicit.
     admin
@@ -178,7 +181,7 @@ async fn migration_failure_stops_the_server_with_an_error() {
 
 #[tokio::test]
 async fn shutdown_waits_for_work_handlers_left_running() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let state = AppState::new(
         conn,

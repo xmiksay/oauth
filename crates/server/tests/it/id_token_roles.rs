@@ -14,7 +14,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use entity::enums::{DirectoryRole::GlobalAdmin, IdTokenRoles};
 use oauth_server::provision::{self, Options};
-use sea_orm::ConnectionTrait;
+use sea_orm::ActiveModelTrait;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -30,14 +30,15 @@ async fn set_web(f: &Fixture, body: Value) {
 }
 
 async fn assign_user(f: &Fixture, role: Uuid) {
-    f.db.execute_unprepared(&format!(
-        "INSERT INTO app_role_assignments (id, tenant_id, resource_application_id, app_role_id, user_id)
-         VALUES ('{}', '{}', '{}', '{role}', '{}')",
-        Uuid::now_v7(),
-        f.tenant.id,
-        f.web.id,
-        f.user.id
-    ))
+    entity::app_role_assignments::ActiveModel {
+        id: sea_orm::ActiveValue::Set(Uuid::now_v7()),
+        tenant_id: sea_orm::ActiveValue::Set(f.tenant.id),
+        resource_application_id: sea_orm::ActiveValue::Set(f.web.id),
+        app_role_id: sea_orm::ActiveValue::Set(role),
+        user_id: sea_orm::ActiveValue::Set(Some(f.user.id)),
+        ..Default::default()
+    }
+    .insert(&f.db)
     .await
     .unwrap();
 }

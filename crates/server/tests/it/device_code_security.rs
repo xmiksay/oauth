@@ -15,7 +15,7 @@ use oauth_server::{
     authn::rate_limit,
     directory::{self, NewTenant},
 };
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use sea_orm::{EntityTrait, PaginatorTrait};
 use serde_json::json;
 
 #[tokio::test]
@@ -43,7 +43,12 @@ async fn only_opted_in_clients_may_use_the_grant() {
 
     // Opting out later stops both sides of a request already issued.
     let (_, start) = start(&f, &f.web, Some(&f.web_secret), "openid").await;
-    f.db.execute_unprepared("UPDATE applications SET device_code_enabled = false")
+    entity::applications::Entity::update_many()
+        .col_expr(
+            entity::applications::Column::DeviceCodeEnabled,
+            sea_orm::sea_query::Expr::value(false),
+        )
+        .exec(&f.db)
         .await
         .unwrap();
     let mut browser = f.browser();

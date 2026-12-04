@@ -12,7 +12,6 @@ use crate::common::{
 };
 use axum::http::{Method, StatusCode};
 use oauth_server::directory::{self, NewTenant};
-use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 const CHAT: i64 = 5_550_001;
@@ -105,9 +104,7 @@ async fn codes_are_single_use_expire_and_are_replaced() {
     invalid(f.bot_says(CHAT, "private", "/start not-a-code").await);
 
     let code = f.link_code(&token).await;
-    f.db.execute_unprepared("UPDATE telegram_link_codes SET expires_at = now() - interval '1 s'")
-        .await
-        .unwrap();
+    crate::common::rows::expire(&f.db, "telegram_link_codes", None).await;
     invalid(f.bot_says(CHAT, "private", &format!("/start {code}")).await);
 
     let first = f.link_code(&token).await;
@@ -127,30 +124,15 @@ async fn codes_are_single_use_expire_and_are_replaced() {
         f.bot_says(CHAT + 1, "private", &format!("/start {second}"))
             .await,
     );
-    let row =
-        f.db.query_one_raw(sea_orm::Statement::from_string(
-            f.db.get_database_backend(),
-            "SELECT chat_id FROM telegram_links",
-        ))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.try_get::<i64>("", "chat_id").unwrap(), CHAT);
+    let chats = chat_ids(&f).await;
+    assert_eq!(chats, [CHAT]);
 
     // Linking again moves the user to the new chat.
     let again = f.link_code(&token).await;
     f.bot_says(CHAT + 2, "private", &format!("/start {again}"))
         .await
         .unwrap();
-    let chats =
-        f.db.query_all_raw(sea_orm::Statement::from_string(
-            f.db.get_database_backend(),
-            "SELECT chat_id FROM telegram_links",
-        ))
-        .await
-        .unwrap();
-    assert_eq!(chats.len(), 1);
-    assert_eq!(chats[0].try_get::<i64>("", "chat_id").unwrap(), CHAT + 2);
+    assert_eq!(chat_ids(&f).await, [CHAT + 2]);
 }
 
 #[tokio::test]
@@ -314,4 +296,15 @@ async fn without_a_bot_every_telegram_feature_is_hidden() {
             .await
             .is_err()
     );
+}
+
+async fn chat_ids(f: &Fixture) -> Vec<i64> {
+    use sea_orm::EntityTrait;
+    entity::telegram_links::Entity::find()
+        .all(&f.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|link| link.chat_id)
+        .collect()
 }

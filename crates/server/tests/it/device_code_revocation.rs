@@ -15,7 +15,7 @@ use entity::{
     enums::{DeviceStatus, DirectoryRole},
     refresh_tokens, sessions,
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -113,11 +113,7 @@ async fn an_admin_password_reset_denies_the_device() {
 async fn an_expired_approving_session_denies_the_device() {
     let f = Fixture::new().await;
     let (_browser, device_code, sid) = approved(&f).await;
-    f.db.execute_unprepared(&format!(
-        "UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = '{sid}'"
-    ))
-    .await
-    .unwrap();
+    crate::common::rows::expire(&f.db, "sessions", Some(sid)).await;
     refused(&f, &device_code).await;
 }
 
@@ -154,11 +150,14 @@ async fn a_password_change_keeping_the_approving_session_denies_the_device() {
         .unwrap()
         .unwrap()
         .id;
-    f.db.execute_unprepared(&format!(
-        "UPDATE device_authorizations SET approved_session_id = '{kept}'"
-    ))
-    .await
-    .unwrap();
+    entity::device_authorizations::Entity::update_many()
+        .col_expr(
+            entity::device_authorizations::Column::ApprovedSessionId,
+            sea_orm::sea_query::Expr::value(kept),
+        )
+        .exec(&f.db)
+        .await
+        .unwrap();
     let body = json!({ "current_password": PASSWORD, "new_password": "a brand new passphrase" });
     let path = "/api/v1/me/change-password";
     let (status, resp) = call(&f.app, Method::POST, path, Some(&token), Some(&body)).await;
@@ -188,7 +187,12 @@ async fn an_approval_without_a_session_is_refused() {
     let f = Fixture::new().await;
     let (_browser, device_code, _) = approved(&f).await;
     // What a row approved before the migration looks like.
-    f.db.execute_unprepared("UPDATE device_authorizations SET approved_session_id = NULL")
+    entity::device_authorizations::Entity::update_many()
+        .col_expr(
+            entity::device_authorizations::Column::ApprovedSessionId,
+            sea_orm::sea_query::Expr::value(Option::<Uuid>::None),
+        )
+        .exec(&f.db)
         .await
         .unwrap();
     refused(&f, &device_code).await;

@@ -21,7 +21,7 @@ use oauth_server::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
+    EntityTrait, PaginatorTrait, QueryFilter, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -70,7 +70,7 @@ async fn apply_and_a_federated_sign_in_neither_deadlock_nor_lose_a_mapped_member
         .unwrap();
 
     // Ann signs in through Upstream: the sign-in holds the IdP `FOR SHARE`.
-    let sign_in = f.db.begin().await.unwrap();
+    let sign_in = oauth_server::db::begin(&f.db).await.unwrap();
     assert!(
         idps::lock_current(&sign_in, f.tenant.id, idp.id, idp.generation)
             .await
@@ -91,11 +91,20 @@ async fn apply_and_a_federated_sign_in_neither_deadlock_nor_lose_a_mapped_member
             .unwrap();
         assert!(lock.is_active());
         sign_in
-            .execute_raw(Statement::from_sql_and_values(
-                sign_in.get_database_backend(),
-                "UPDATE group_members SET idp_id = $1 WHERE group_id = $2 AND user_id = $3",
-                [idp.id.into(), staff.id.into(), ann.id.into()],
-            ))
+            .execute(
+                &sea_orm::sea_query::Query::update()
+                    .table(entity::group_members::Entity)
+                    .value(entity::group_members::Column::IdpId, idp.id)
+                    .and_where(sea_orm::sea_query::ExprTrait::eq(
+                        sea_orm::sea_query::Expr::col(entity::group_members::Column::GroupId),
+                        staff.id,
+                    ))
+                    .and_where(sea_orm::sea_query::ExprTrait::eq(
+                        sea_orm::sea_query::Expr::col(entity::group_members::Column::UserId),
+                        ann.id,
+                    ))
+                    .to_owned(),
+            )
             .await
             .unwrap();
         sign_in.commit().await.unwrap();
@@ -181,7 +190,7 @@ async fn release_keeps_a_membership_a_mapping_took_over_after_apply_read_it() {
     // A sign-in through a provider created after apply locked the tenant's
     // IdPs (the management API doesn't take apply's lock) maps Ann into
     // Staff; it holds her row until apply has read it as manual-only.
-    let sign_in = f.db.begin().await.unwrap();
+    let sign_in = oauth_server::db::begin(&f.db).await.unwrap();
     let late = identity_providers::ActiveModel {
         id: Set(Uuid::now_v7()),
         tenant_id: Set(f.tenant.id),
@@ -195,11 +204,20 @@ async fn release_keeps_a_membership_a_mapping_took_over_after_apply_read_it() {
     };
     let late = late.insert(&sign_in).await.unwrap();
     sign_in
-        .execute_raw(Statement::from_sql_and_values(
-            sign_in.get_database_backend(),
-            "UPDATE group_members SET idp_id = $1 WHERE group_id = $2 AND user_id = $3",
-            [late.id.into(), staff.id.into(), ann.id.into()],
-        ))
+        .execute(
+            &sea_orm::sea_query::Query::update()
+                .table(entity::group_members::Entity)
+                .value(entity::group_members::Column::IdpId, late.id)
+                .and_where(sea_orm::sea_query::ExprTrait::eq(
+                    sea_orm::sea_query::Expr::col(entity::group_members::Column::GroupId),
+                    staff.id,
+                ))
+                .and_where(sea_orm::sea_query::ExprTrait::eq(
+                    sea_orm::sea_query::Expr::col(entity::group_members::Column::UserId),
+                    ann.id,
+                ))
+                .to_owned(),
+        )
         .await
         .unwrap();
 
@@ -229,7 +247,7 @@ async fn release_neither_reports_nor_audits_a_membership_removed_meanwhile() {
     let removals = member_removals(&f).await;
 
     // An admin removes Ann from Staff through the management API.
-    let admin = f.db.begin().await.unwrap();
+    let admin = oauth_server::db::begin(&f.db).await.unwrap();
     group_members::Entity::delete_many()
         .filter(group_members::Column::GroupId.eq(staff.id))
         .filter(group_members::Column::UserId.eq(ann.id))
@@ -261,7 +279,7 @@ const KEEP_ANN: &str = "tenant: contoso\nusers:\n  - { email: ann@example.com, d
 /// transaction has deleted her membership, then asserts apply added it back.
 async fn apply_keeping_ann_against_removal(f: &Fixture, ann: &users::Model, staff: &groups::Model) {
     let adds = member_adds(f).await;
-    let admin = f.db.begin().await.unwrap();
+    let admin = oauth_server::db::begin(&f.db).await.unwrap();
     group_members::Entity::delete_many()
         .filter(group_members::Column::GroupId.eq(staff.id))
         .filter(group_members::Column::UserId.eq(ann.id))
@@ -315,12 +333,15 @@ async fn an_up_to_date_member_removed_after_apply_read_it_is_added_back() {
 
 #[tokio::test]
 async fn apply_stops_on_a_declared_idp_created_after_it_locked_the_tenants_idps() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     let (ann, _) = staffed(&f).await;
 
     // An admin holds Ann's row and creates the provider the file declares;
     // apply locks the (still invisible) IdPs, then waits on Ann.
-    let admin = f.db.begin().await.unwrap();
+    let admin = oauth_server::db::begin(&f.db).await.unwrap();
     users::Entity::find_by_id(ann.id)
         .lock_exclusive()
         .one(&admin)

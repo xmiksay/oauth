@@ -12,7 +12,7 @@ use crate::common::{
 };
 use axum::http::StatusCode;
 use entity::federation_states;
-use sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr};
+use sea_orm::{EntityTrait, PaginatorTrait};
 use serde_json::json;
 
 const EXPIRED: &str = "/login?error=upstream_failed";
@@ -109,14 +109,7 @@ async fn state_is_single_use_browser_bound_and_expiring() {
     let mut browser = fed.f.browser();
     let tx = fed.authorize(&mut browser, &[]).await;
     let url = fed.begin(&mut browser, &tx, &idp).await;
-    federation_states::Entity::update_many()
-        .col_expr(
-            federation_states::Column::ExpiresAt,
-            Expr::cust("now() - interval '1 second'"),
-        )
-        .exec(&fed.f.db)
-        .await
-        .unwrap();
+    crate::common::rows::expire(&fed.f.db, "federation_states", None).await;
     assert_eq!(
         fed.come_back(&mut browser, &url).await,
         format!("{ORIGIN}{EXPIRED}")

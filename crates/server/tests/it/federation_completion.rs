@@ -15,7 +15,7 @@ use entity::{sessions, user_totp, users};
 use oauth_server::directory;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Statement,
-    TransactionTrait, sea_query::Expr,
+    sea_query::Expr,
 };
 use serde_json::json;
 
@@ -102,12 +102,15 @@ async fn a_provider_changed_while_waiting_at_mfa_ends_the_sign_in() {
 
 #[tokio::test]
 async fn completion_locks_the_provider_before_the_transaction() {
+    crate::common::require_postgres!(
+        "asserts row-lock granularity (another row stays writable); SQLite locks the whole database"
+    );
     let fed = Fed::new().await;
     let idp = fed.idp(json!({})).await;
     let (_, mut browser, tx) = at_mfa(&fed, &idp).await;
     // Hold the provider the way a repoint does, then touch the login
     // transaction while the TOTP submission is waiting on the provider.
-    let repoint = fed.f.db.begin().await.unwrap();
+    let repoint = oauth_server::db::begin(&fed.f.db).await.unwrap();
     repoint
         .execute_raw(Statement::from_sql_and_values(
             repoint.get_database_backend(),

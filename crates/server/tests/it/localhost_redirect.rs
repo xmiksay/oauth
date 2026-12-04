@@ -14,7 +14,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode, header};
 use entity::enums::DirectoryRole::GlobalAdmin;
 use oauth_server::directory::builtin_apps::ADMIN_PORTAL;
-use sea_orm::ConnectionTrait;
+use sea_orm::{EntityTrait, QueryFilter};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -144,11 +144,18 @@ async fn only_public_clients_may_opt_in() {
     assert_eq!(status, StatusCode::CREATED, "{app}");
     assert_eq!(app["allow_localhost_redirect"], true);
     // The DB backs the rule up.
-    let sql = format!(
-        "UPDATE applications SET allow_localhost_redirect = true WHERE id = '{}'",
-        f.web.id
-    );
-    assert!(f.db.execute_unprepared(&sql).await.is_err());
+    let refused = entity::applications::Entity::update_many()
+        .col_expr(
+            entity::applications::Column::AllowLocalhostRedirect,
+            sea_orm::sea_query::Expr::value(true),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::applications::Column::Id,
+            f.web.id,
+        ))
+        .exec(&f.db)
+        .await;
+    assert!(refused.is_err());
 }
 
 #[tokio::test]
@@ -229,11 +236,18 @@ async fn localhost_redirect_origins_count_for_cors_while_opted_in() {
         StatusCode::BAD_REQUEST
     );
     // The origin follows the setting, not just the stored URI.
-    let sql = format!(
-        "UPDATE applications SET allow_localhost_redirect = false WHERE id = '{}'",
-        f.spa.id
-    );
-    f.db.execute_unprepared(&sql).await.unwrap();
+    entity::applications::Entity::update_many()
+        .col_expr(
+            entity::applications::Column::AllowLocalhostRedirect,
+            sea_orm::sea_query::Expr::value(false),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::applications::Column::Id,
+            f.spa.id,
+        ))
+        .exec(&f.db)
+        .await
+        .unwrap();
     let (_, headers) = request(
         &f,
         Method::GET,

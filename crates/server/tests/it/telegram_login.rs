@@ -10,7 +10,7 @@ use crate::common::{
     telegram::{at_mfa, linked, send_code, sent_code},
 };
 use axum::http::StatusCode;
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use sea_orm::{EntityTrait, PaginatorTrait};
 use serde_json::json;
 
 #[tokio::test]
@@ -81,9 +81,7 @@ async fn codes_expire_and_a_new_send_replaces_the_old_code() {
     let f = linked().await;
     let (mut browser, tx, _) = at_mfa(&f).await;
     let code = sent_code(&f, &mut browser, &tx).await;
-    f.db.execute_unprepared("UPDATE telegram_otps SET expires_at = now() - interval '1 s'")
-        .await
-        .unwrap();
+    crate::common::rows::expire(&f.db, "telegram_otps", None).await;
     let (status, _) = browser.step(&tx, "telegram", json!({ "code": code })).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "expired");
 

@@ -25,9 +25,7 @@ use oauth_server::{
     backchannel, directory,
     provision::{self, Options, Report},
 };
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use uuid::Uuid;
 
 async fn apply(f: &Fixture, yaml: &str) -> anyhow::Result<Report> {
@@ -77,7 +75,7 @@ async fn new_session(f: &Fixture) -> Uuid {
 async fn race(f: &Fixture, yaml: &str) -> Report {
     apply(f, ADOPT).await.unwrap();
     let session = new_session(f).await;
-    let token = f.db.begin().await.unwrap();
+    let token = oauth_server::db::begin(&f.db).await.unwrap();
     let lock = backchannel::lock_user(&token, f.tenant.id, f.user.id)
         .await
         .unwrap();
@@ -182,6 +180,9 @@ async fn deleting_a_user_and_an_app_they_use_does_not_deadlock() {
 
 #[tokio::test]
 async fn a_running_apply_does_not_stall_token_requests_for_its_apps() {
+    crate::common::require_postgres!(
+        "asserts a token request proceeds while apply holds a lock on another app (row granularity); SQLite locks the whole database"
+    );
     let f = Fixture::new().await;
     apply(
         &f,
@@ -202,7 +203,7 @@ applications:
     let session = new_session(&f).await;
     // A redemption for `spa-app` holds it until apply, which drops it, waits
     // in its delete — by then apply has locked `web-app`.
-    let holder = f.db.begin().await.unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
     assert!(
         backchannel::record_client(&holder, f.tenant.id, f.user.id, session, f.spa.id)
             .await
@@ -211,7 +212,7 @@ applications:
     let redeeming = async {
         wait_for_lock_waiter(&f.db).await;
         // A redemption for `web-app` meanwhile goes through at once.
-        let token = f.db.begin().await.unwrap();
+        let token = oauth_server::db::begin(&f.db).await.unwrap();
         token
             .execute_unprepared("SET LOCAL lock_timeout = '5s'")
             .await
@@ -233,6 +234,9 @@ applications:
 
 #[tokio::test]
 async fn a_refresh_racing_the_deletion_of_its_client_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     let f = Fixture::new().await;
     // `extra-app` is created now, so its id sorts after `web-app`'s: apply
     // locks `web-app` for its delete, then waits for `extra-app`.
@@ -259,15 +263,21 @@ applications:
         .await
         .unwrap()
         .unwrap();
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM applications WHERE id = $1 FOR KEY SHARE",
-            [extra.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        entity::applications::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::applications::Column::Id,
+                extra.id,
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::KeyShare)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     let refreshing = async {
         wait_for_lock_waiter(&f.db).await;
         // Apply holds `web-app` for its delete: the refresh waits for it.
@@ -290,6 +300,9 @@ applications:
 
 #[tokio::test]
 async fn a_sign_in_racing_the_deletion_of_its_client_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     let f = Fixture::new().await;
     // As above: apply locks `web-app` for its delete, then waits for
     // `extra-app`.
@@ -317,15 +330,21 @@ applications:
         .await
         .unwrap()
         .unwrap();
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM applications WHERE id = $1 FOR KEY SHARE",
-            [extra.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        entity::applications::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::applications::Column::Id,
+                extra.id,
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::KeyShare)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     let signing_in = async {
         wait_for_lock_waiter(&f.db).await;
         // Apply holds `web-app` for its delete: completion waits for it

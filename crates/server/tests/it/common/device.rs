@@ -3,7 +3,7 @@
 
 use axum::http::StatusCode;
 use entity::{applications, device_authorizations};
-use sea_orm::{ConnectionTrait, EntityTrait};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 use serde_json::{Value, json};
 
 use super::{
@@ -16,12 +16,12 @@ pub const GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// Turns the device code grant on for `app`.
 pub async fn enable(f: &Fixture, app: &applications::Model) {
-    f.db.execute_unprepared(&format!(
-        "UPDATE applications SET device_code_enabled = true WHERE id = '{}'",
-        app.id
-    ))
-    .await
-    .unwrap();
+    applications::Entity::update_many()
+        .col_expr(applications::Column::DeviceCodeEnabled, Expr::value(true))
+        .filter(applications::Column::Id.eq(app.id))
+        .exec(&f.db)
+        .await
+        .unwrap();
 }
 
 /// Client auth form fields: Basic for a confidential client, else `client_id`.
@@ -67,7 +67,12 @@ pub async fn poll(
 
 /// Lets the next poll count as on time (instead of waiting the interval).
 pub async fn forget_last_poll(f: &Fixture) {
-    f.db.execute_unprepared("UPDATE device_authorizations SET last_polled_at = NULL")
+    device_authorizations::Entity::update_many()
+        .col_expr(
+            device_authorizations::Column::LastPolledAt,
+            Expr::value(Option::<chrono::DateTime<chrono::FixedOffset>>::None),
+        )
+        .exec(&f.db)
         .await
         .unwrap();
 }

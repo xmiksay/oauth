@@ -98,7 +98,10 @@ fn id(n: u16) -> Uuid {
 
 #[tokio::test]
 async fn the_conversion_script_yields_the_baseline_schema_and_keeps_the_data() {
-    let old = common::start_postgres().await;
+    crate::common::require_postgres!(
+        "the 0.3.0 -> 0.4.0 conversion is Postgres-only (fixture, script and catalogs)"
+    );
+    let old = common::start_db().await;
     run_file(&old.url, FIXTURE).await.unwrap();
     run_file(&old.url, CONVERT).await.unwrap();
     let converted = db::connect(&old.url).await.unwrap();
@@ -119,7 +122,7 @@ async fn the_conversion_script_yields_the_baseline_schema_and_keeps_the_data() {
         .collect();
     assert_eq!(versions(&converted).await, all);
 
-    let fresh = common::start_postgres().await;
+    let fresh = common::start_db().await;
     let baseline = db::connect(&fresh.url).await.unwrap();
     db::migrate(&baseline).await.unwrap();
     let [cols, cons, idx] = catalog(&converted).await;
@@ -283,7 +286,10 @@ async fn assert_data(conn: &DatabaseConnection) {
 
 #[tokio::test]
 async fn an_unconverted_0_3_0_database_is_refused_at_startup() {
-    let old = common::start_postgres().await;
+    crate::common::require_postgres!(
+        "loads the Postgres 0.3.0 fixture; a SQLite deployment always starts fresh"
+    );
+    let old = common::start_db().await;
     run_file(&old.url, FIXTURE).await.unwrap();
     let conn = db::connect(&old.url).await.unwrap();
     for err in [
@@ -302,7 +308,8 @@ async fn an_unconverted_0_3_0_database_is_refused_at_startup() {
 
 #[tokio::test]
 async fn the_conversion_script_refuses_a_database_that_is_not_0_3_0() {
-    let pg = common::start_postgres().await;
+    crate::common::require_postgres!("the conversion script is Postgres-only");
+    let pg = common::start_db().await;
     run_file(&pg.url, FIXTURE).await.unwrap();
     let conn = db::connect(&pg.url).await.unwrap();
     conn.execute_unprepared(

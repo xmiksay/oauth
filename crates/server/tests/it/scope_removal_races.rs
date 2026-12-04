@@ -31,9 +31,7 @@ use oauth_server::{
     consent,
     provision::{self, Options, Report},
 };
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait,
-};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -79,15 +77,21 @@ async fn hold_session(f: &Fixture) -> DatabaseTransaction {
         .await
         .unwrap()
         .unwrap();
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE",
-            [session.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        entity::sessions::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::sessions::Column::Id,
+                session.id,
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::Update)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     holder
 }
 
@@ -149,6 +153,9 @@ admin_consents:
 
 #[tokio::test]
 async fn apply_removing_a_scope_racing_a_multi_resource_refresh_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     apply(&f, ADOPT).await.unwrap();
     let rt = orders_rw_token(&f).await;
@@ -173,6 +180,9 @@ async fn apply_removing_a_scope_racing_a_multi_resource_refresh_does_not_deadloc
 
 #[tokio::test]
 async fn deleting_a_scope_through_the_api_racing_a_multi_resource_refresh_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     let rt = orders_rw_token(&f).await;
     // More of the family's own resource: a multi-resource refresh, which
@@ -233,22 +243,42 @@ admin_consents:
 /// locks every grant it may write up front, in id order.
 #[tokio::test]
 async fn apply_narrowing_an_admin_consent_after_a_scope_removal_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     apply(&f, ADMIN_ORDERS).await.unwrap();
     let rt = orders_rw_token(&f).await;
     // Holds the required permission `Orders.Read`, which apply deletes
     // after its scope removal and before its admin consent write.
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM app_required_permissions WHERE scope_id = (\
-               SELECT id FROM app_scopes WHERE application_id = $1 AND value = 'Orders.Read') \
-             FOR UPDATE",
-            [f.orders.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        let scope = entity::app_scopes::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_scopes::Column::ApplicationId,
+                f.orders.id,
+            ))
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_scopes::Column::Value,
+                "Orders.Read",
+            ))
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+        entity::app_required_permissions::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_required_permissions::Column::ScopeId,
+                scope.id,
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::Update)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     let applying = apply(&f, NARROW);
     let refreshing = async {
         wait_for_lock_waiter(&f.db).await;

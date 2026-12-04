@@ -124,6 +124,7 @@ mod scope_removal_races;
 mod secret_expiry_warnings;
 mod serve;
 mod spa;
+mod sqlite_backend;
 mod system_tenant_slug;
 mod telegram_codes;
 mod telegram_link;

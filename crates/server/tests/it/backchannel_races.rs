@@ -17,7 +17,6 @@ use oauth_server::{
 };
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect,
-    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -45,7 +44,7 @@ async fn refresh_waits_for_a_logout_holding_the_session() {
     let rt = tokens["refresh_token"].as_str().unwrap();
 
     // The same steps as `oidc::logout::end_session`.
-    let txn = f.db.begin().await.unwrap();
+    let txn = oauth_server::db::begin(&f.db).await.unwrap();
     backchannel::queue(&txn, &f.config.master_key, f.tenant.id, Ended::Session(sid))
         .await
         .unwrap();
@@ -87,7 +86,7 @@ async fn concurrent_logout_and_refresh_both_finish() {
 /// An admin action (revoke sessions, disable, password reset) as it starts:
 /// the user row locked `FOR UPDATE` (`guard::lock_user`).
 async fn admin_holding_user(f: &Fixture) -> DatabaseTransaction {
-    let txn = f.db.begin().await.unwrap();
+    let txn = oauth_server::db::begin(&f.db).await.unwrap();
     users::Entity::find_by_id(f.user.id)
         .lock_exclusive()
         .one(&txn)
@@ -148,7 +147,7 @@ async fn concurrent_revocations_of_one_user_both_finish() {
         f.web_tokens(SCOPE, "ann@example.com").await;
     }
     let revoke = || async {
-        let txn = f.db.begin().await.unwrap();
+        let txn = oauth_server::db::begin(&f.db).await.unwrap();
         directory::revoke_credentials(&txn, &f.config.master_key, f.tenant.id, f.user.id, None)
             .await
             .unwrap();

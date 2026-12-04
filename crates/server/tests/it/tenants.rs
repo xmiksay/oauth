@@ -13,15 +13,24 @@ const NEW: NewTenant<'static> = NewTenant {
 async fn failure_late_in_provisioning_rolls_everything_back() {
     let (_pg, conn, config) = common::migrated_db().await;
 
-    // Make the very last provisioning step (admin consent) fail.
-    conn.execute_unprepared(
-        "CREATE FUNCTION test_fail() RETURNS trigger LANGUAGE plpgsql AS \
-           $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$; \
-         CREATE TRIGGER test_fail BEFORE INSERT ON consent_grants \
-           FOR EACH ROW EXECUTE FUNCTION test_fail();",
-    )
-    .await
-    .unwrap();
+    // Make the very last provisioning step (admin consent) fail: a fault
+    // injected with a trigger, in each backend's dialect.
+    let (inject, remove) = if common::is_sqlite() {
+        (
+            "CREATE TRIGGER test_fail BEFORE INSERT ON consent_grants \
+               BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+            "DROP TRIGGER test_fail;",
+        )
+    } else {
+        (
+            "CREATE FUNCTION test_fail() RETURNS trigger LANGUAGE plpgsql AS \
+               $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$; \
+             CREATE TRIGGER test_fail BEFORE INSERT ON consent_grants \
+               FOR EACH ROW EXECUTE FUNCTION test_fail();",
+            "DROP TRIGGER test_fail ON consent_grants; DROP FUNCTION test_fail();",
+        )
+    };
+    conn.execute_unprepared(inject).await.unwrap();
     let err = directory::create_tenant(&conn, &config, NEW)
         .await
         .unwrap_err();
@@ -32,9 +41,7 @@ async fn failure_late_in_provisioning_rolls_everything_back() {
     assert_eq!(applications::Entity::find().count(&conn).await.unwrap(), 0);
 
     // Once the fault is gone the same slug is free again.
-    conn.execute_unprepared("DROP TRIGGER test_fail ON consent_grants; DROP FUNCTION test_fail();")
-        .await
-        .unwrap();
+    conn.execute_unprepared(remove).await.unwrap();
     directory::create_tenant(&conn, &config, NEW).await.unwrap();
 }
 

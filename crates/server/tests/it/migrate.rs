@@ -15,7 +15,7 @@ async fn pending(conn: &DatabaseConnection) -> usize {
 
 #[tokio::test]
 async fn migrate_waits_for_lock_and_is_idempotent() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
 
     // Another "replica" holds the lock (its `locks` row).

@@ -32,7 +32,7 @@ async fn admin(conn: &DatabaseConnection) -> users::Model {
 #[tokio::test]
 async fn bootstrap_is_idempotent_and_resets_only_on_request() {
     // Unmigrated database: bootstrap migrates by itself.
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let config = common::test_config(&pg.url, common::PUBLIC_URL);
 
@@ -102,7 +102,7 @@ async fn bootstrap_is_idempotent_and_resets_only_on_request() {
 
 #[tokio::test]
 async fn concurrent_bootstraps_create_one_admin() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let config = common::test_config(&pg.url, common::PUBLIC_URL);
 

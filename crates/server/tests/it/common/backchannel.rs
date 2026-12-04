@@ -35,8 +35,14 @@ pub async fn wait_for_lock_waiter(db: &sea_orm::DatabaseConnection) {
 }
 
 /// [`wait_for_lock_waiter`] until at least `n` backends wait on a lock.
+/// On SQLite a waiter sits in the busy handler, which nothing reports: give
+/// it time to get there instead.
 pub async fn wait_for_lock_waiters(db: &sea_orm::DatabaseConnection, n: i64) {
     use sea_orm::{ConnectionTrait, Statement};
+    if super::is_sqlite() {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        return;
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let row = db

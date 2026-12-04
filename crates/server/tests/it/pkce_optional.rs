@@ -12,7 +12,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use entity::{applications, enums::DirectoryRole::GlobalAdmin};
 use oauth_server::provision::{self, Options, Report};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{Value, json};
 
 const NO_PKCE: [(&str, &str); 2] = [("code_challenge", ""), ("code_challenge_method", "")];
@@ -171,11 +171,18 @@ async fn only_confidential_clients_may_opt_out() {
     let (status, _) = call(&f.app, Method::PATCH, &path, Some(&token), Some(&body)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     // The DB backs the rule up.
-    let sql = format!(
-        "UPDATE applications SET pkce_required = false WHERE id = '{}'",
-        f.spa.id
-    );
-    assert!(f.db.execute_unprepared(&sql).await.is_err());
+    let refused = entity::applications::Entity::update_many()
+        .col_expr(
+            entity::applications::Column::PkceRequired,
+            sea_orm::sea_query::Expr::value(false),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::applications::Column::Id,
+            f.spa.id,
+        ))
+        .exec(&f.db)
+        .await;
+    assert!(refused.is_err());
 }
 
 #[tokio::test]

@@ -13,7 +13,8 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use oauth_server::directory::{self, NewTenant, builtin_apps};
-use sea_orm::ConnectionTrait;
+use sea_orm::ActiveModelTrait;
+use sea_orm::{EntityTrait, QueryFilter};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -123,13 +124,18 @@ async fn several_host_headers_are_rejected() {
 async fn tenants_with_slugs_now_invalid_are_not_served() {
     let f = Fixture::new().await;
     // An M1a-era tenant: `www` and `ab-` passed the old rules.
-    f.db.execute_unprepared(
-        "INSERT INTO tenants (id, slug, display_name, is_system, disabled) VALUES \
-           (gen_random_uuid(), 'www', 'W', false, false), \
-           (gen_random_uuid(), 'ab-', 'A', false, false)",
-    )
-    .await
-    .unwrap();
+    for (slug, name) in [("www", "W"), ("ab-", "A")] {
+        entity::tenants::ActiveModel {
+            id: sea_orm::ActiveValue::Set(uuid::Uuid::now_v7()),
+            slug: sea_orm::ActiveValue::Set(slug.into()),
+            display_name: sea_orm::ActiveValue::Set(name.into()),
+            disabled: sea_orm::ActiveValue::Set(false),
+            ..Default::default()
+        }
+        .insert(&f.db)
+        .await
+        .unwrap();
+    }
     for slug in ["www", "ab-"] {
         let (status, _) = common::get(&f.app, &at(slug, "/.well-known/openid-configuration")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{slug}");
@@ -144,7 +150,16 @@ async fn tenants_with_slugs_now_invalid_are_not_served() {
         "{msg}"
     );
     assert!(msg.contains("disable"), "{msg}");
-    f.db.execute_unprepared("UPDATE tenants SET disabled = true WHERE slug IN ('www', 'ab-')")
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::Disabled,
+            sea_orm::sea_query::Expr::value(true),
+        )
+        .filter(sea_orm::ColumnTrait::is_in(
+            &entity::tenants::Column::Slug,
+            ["www", "ab-"],
+        ))
+        .exec(&f.db)
         .await
         .unwrap();
     oauth_server::db::migrate_and_reconcile(&f.db, &f.config)
@@ -245,16 +260,28 @@ async fn login_api_accepts_only_the_tenants_own_origin() {
 async fn reconcile_points_builtin_spas_at_the_current_origin() {
     let f = Fixture::new().await;
     // Rows as M1a stored them (path-based), plus a custom app that must stay.
-    f.db.execute_unprepared(
-        "UPDATE applications SET \
-           redirect_uris = '[\"https://id.example.test/contoso/admin/callback\"]', \
-           post_logout_redirect_uris = '[\"https://id.example.test/contoso/admin\"]' \
-         WHERE builtin AND client_id = 'admin-portal'; \
-         UPDATE applications SET redirect_uris = '[\"https://custom.example/cb\"]' \
-         WHERE client_id = 'spa-app'",
-    )
-    .await
-    .unwrap();
+    {
+        let mut app: entity::applications::ActiveModel =
+            common::mgmt::app_by_client_id(&f.db, f.tenant.id, "admin-portal")
+                .await
+                .into();
+        app.redirect_uris = sea_orm::ActiveValue::Set(
+            vec!["https://id.example.test/contoso/admin/callback".to_owned()].into(),
+        );
+        app.post_logout_redirect_uris = sea_orm::ActiveValue::Set(
+            vec!["https://id.example.test/contoso/admin".to_owned()].into(),
+        );
+        app.update(&f.db).await.unwrap();
+    }
+    {
+        let mut app: entity::applications::ActiveModel =
+            common::mgmt::app_by_client_id(&f.db, f.tenant.id, "spa-app")
+                .await
+                .into();
+        app.redirect_uris =
+            sea_orm::ActiveValue::Set(vec!["https://custom.example/cb".to_owned()].into());
+        app.update(&f.db).await.unwrap();
+    }
     let moved = common::test_config(&f.config.database_url, "https://login.example.org:8443");
     oauth_server::db::migrate_and_reconcile(&f.db, &moved)
         .await

@@ -11,7 +11,8 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use entity::{client_secrets, enums::DirectoryRole, tenants};
 use oauth_server::{bootstrap, directory};
-use sea_orm::{ConnectionTrait, EntityTrait, TransactionTrait};
+use sea_orm::EntityTrait;
+use sea_orm::QueryFilter;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -192,13 +193,19 @@ async fn non_expiring_secrets_follow_the_tenant_policy() {
 
     // Switched off while a create is in flight (authenticated with the
     // policy still on): the create waits on the tenant row and is refused.
-    let off = f.db.begin().await.unwrap();
-    off.execute_unprepared(&format!(
-        "UPDATE tenants SET allow_non_expiring_secrets = false WHERE id = '{}'",
-        f.tenant.id
-    ))
-    .await
-    .unwrap();
+    let off = oauth_server::db::begin(&f.db).await.unwrap();
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::AllowNonExpiringSecrets,
+            sea_orm::sea_query::Expr::value(false),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::tenants::Column::Id,
+            f.tenant.id,
+        ))
+        .exec(&off)
+        .await
+        .unwrap();
     let commit_later = async {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         off.commit().await.unwrap();

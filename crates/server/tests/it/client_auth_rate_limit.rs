@@ -8,7 +8,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use entity::audit_events;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::Value;
 
 const ATTACKER: &str = "203.0.113.7";
@@ -94,9 +94,7 @@ async fn lockouts(f: &Fixture) -> Vec<audit_events::Model> {
 
 /// Starts a new window, as the next fixed window (or the sweeper) would.
 async fn reset_buckets(f: &Fixture) {
-    f.db.execute_unprepared("DELETE FROM rate_limit_buckets")
-        .await
-        .unwrap();
+    crate::common::rows::clear(&f.db, "rate_limit_buckets").await;
 }
 
 #[tokio::test]

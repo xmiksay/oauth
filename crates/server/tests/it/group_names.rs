@@ -9,7 +9,7 @@ use crate::common::{
 };
 use axum::http::{Method, StatusCode};
 use entity::enums::DirectoryRole::{GlobalAdmin, UserAdmin};
-use sea_orm::ConnectionTrait;
+use sea_orm::{ActiveModelTrait, EntityTrait};
 use serde_json::{Value, json};
 
 const GROUPS: &str = "/api/v1/groups";
@@ -61,13 +61,23 @@ async fn group_names_are_unique_per_tenant_case_insensitively() {
     assert_eq!(updates, [json!({ "fields": ["display_name"] })]);
 
     // Other tenants may reuse the name.
-    f.db.execute_unprepared(&format!(
-        "INSERT INTO tenants (id, slug, display_name) VALUES ('{t}', 'fabrikam', 'F');
-         INSERT INTO groups (id, tenant_id, display_name, display_name_key)
-             VALUES ('{g}', '{t}', 'approvers', 'approvers');",
-        t = uuid::Uuid::now_v7(),
-        g = uuid::Uuid::now_v7(),
-    ))
+    let other = oauth_server::directory::create_tenant(
+        &f.db,
+        &f.config,
+        oauth_server::directory::NewTenant {
+            slug: "fabrikam",
+            display_name: "F",
+        },
+    )
+    .await
+    .unwrap();
+    entity::groups::ActiveModel {
+        id: sea_orm::ActiveValue::Set(uuid::Uuid::now_v7()),
+        tenant_id: sea_orm::ActiveValue::Set(other.id),
+        display_name: sea_orm::ActiveValue::Set("approvers".into()),
+        ..Default::default()
+    }
+    .insert(&f.db)
     .await
     .unwrap();
 }
@@ -140,13 +150,14 @@ async fn groups_claim_carries_ids_or_names_per_resource() {
     assert_eq!(at["roles"], json!(["Orders.Approver"]), "roles unaffected");
 
     // Names are read at issuance: a rename shows up on the next token.
-    f.db.execute_unprepared(&format!(
-        "UPDATE groups SET display_name = 'Order approvers', display_name_key = 'order approvers' \
-         WHERE id = '{}'",
-        f.group
-    ))
-    .await
-    .unwrap();
+    let mut group: entity::groups::ActiveModel = entity::groups::Entity::find_by_id(f.group)
+        .one(&f.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    group.display_name = sea_orm::ActiveValue::Set("Order approvers".into());
+    group.update(&f.db).await.unwrap();
     let refresh = tokens["refresh_token"].as_str().unwrap();
     let (st, tokens) = f.refresh(refresh, None).await;
     assert_eq!(st, StatusCode::OK, "{tokens}");
@@ -170,26 +181,16 @@ async fn overage_rule_is_the_same_for_names() {
     let f = Fixture::new().await;
     assert_eq!(set_format(&f, "name").await.0, StatusCode::OK);
     // 200 more groups make 201 memberships: one over the limit.
-    f.db.execute_unprepared(&format!(
-        "WITH g AS (
-             INSERT INTO groups (id, tenant_id, display_name, display_name_key)
-             SELECT gen_random_uuid(), '{t}', 'g' || i, 'g' || i FROM generate_series(1, 200) i
-             RETURNING id
-         )
-         INSERT INTO group_members (tenant_id, group_id, user_id)
-         SELECT '{t}', id, '{u}' FROM g",
-        t = f.tenant.id,
-        u = f.user.id,
-    ))
-    .await
-    .unwrap();
+    let groups = crate::common::rows::add_groups(&f.db, f.tenant.id, "g", 200).await;
+    crate::common::rows::add_memberships(&f.db, f.tenant.id, &groups, f.user.id).await;
     let (_, tokens) = f.web_tokens(SCOPE, "ann@example.com").await;
     let at = orders_claims(&f, &tokens).await;
     assert!(at.get("groups").is_none());
     assert_eq!(at["hasgroups"], true);
 
     // Back at the limit, every name is listed.
-    f.db.execute_unprepared("DELETE FROM groups WHERE display_name = 'g200'")
+    entity::groups::Entity::delete_by_id(*groups.last().unwrap())
+        .exec(&f.db)
         .await
         .unwrap();
     let (_, tokens) = f.web_tokens(SCOPE, "ann@example.com").await;

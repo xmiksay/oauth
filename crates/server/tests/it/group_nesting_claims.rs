@@ -10,7 +10,6 @@ use crate::common::{
     seed::{add_role, assign_role},
 };
 use axum::http::{Method, StatusCode};
-use sea_orm::ConnectionTrait;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -89,19 +88,8 @@ async fn overage_counts_transitive_groups() {
     let f = Fixture::new().await;
     set_web(&f, json!({ "id_token_groups": "all" })).await;
     // 200 parents of Approvers: 201 groups, all but one through nesting.
-    f.db.execute_unprepared(&format!(
-        "WITH g AS (
-             INSERT INTO groups (id, tenant_id, display_name, display_name_key)
-             SELECT gen_random_uuid(), '{t}', 'p' || i, 'p' || i FROM generate_series(1, 200) i
-             RETURNING id
-         )
-         INSERT INTO group_nestings (tenant_id, group_id, member_group_id)
-         SELECT '{t}', id, '{g}' FROM g",
-        t = f.tenant.id,
-        g = f.group,
-    ))
-    .await
-    .unwrap();
+    let parents = crate::common::rows::add_groups(&f.db, f.tenant.id, "p", 200).await;
+    crate::common::rows::add_parents(&f.db, f.tenant.id, &parents, f.group).await;
     let (_, tokens) = f.web_tokens(SCOPE, "ann@example.com").await;
     for claims in [id_claims(&f, &tokens).await, at_claims(&f, &tokens).await] {
         assert!(claims.get("groups").is_none());

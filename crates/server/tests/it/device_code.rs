@@ -12,7 +12,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use entity::{enums::DeviceStatus, login_transactions, refresh_tokens, sessions};
 use oauth_server::jobs::sweeper;
-use sea_orm::{ConnectionTrait, EntityTrait};
+use sea_orm::EntityTrait;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -321,11 +321,7 @@ async fn expired_request_and_sweeper() {
     let f = Fixture::new().await;
     enable(&f, &f.spa).await;
     let (_, start) = start(&f, &f.spa, None, "openid").await;
-    f.db.execute_unprepared(
-        "UPDATE device_authorizations SET expires_at = now() - interval '1 second'",
-    )
-    .await
-    .unwrap();
+    crate::common::rows::expire(&f.db, "device_authorizations", None).await;
     let device_code = start["device_code"].as_str().unwrap();
     let (status, body) = poll(&f, &f.spa, None, device_code).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -348,11 +344,7 @@ async fn request_expiring_during_sign_in_is_not_approved() {
     let mut browser = f.browser();
     let tx = enter_tx(&mut browser, start["user_code"].as_str().unwrap()).await;
     let view = sign_in(&mut browser, &tx, EMAIL).await;
-    f.db.execute_unprepared(
-        "UPDATE device_authorizations SET expires_at = now() - interval '1 second'",
-    )
-    .await
-    .unwrap();
+    crate::common::rows::expire(&f.db, "device_authorizations", None).await;
     let url = decide(&mut browser, &tx, &view, true).await;
     assert_eq!(url, format!("{ORIGIN}/device?error=expired_token"));
     assert_eq!(rows(&f).await[0].status, DeviceStatus::Pending);

@@ -210,8 +210,7 @@ async fn a_session_revoked_during_the_exchange_cancels_the_link() {
     let db = fed.f.db.clone();
     fed.up.on_token(Box::new(move || {
         Box::pin(async move {
-            use sea_orm::ConnectionTrait;
-            db.execute_unprepared("DELETE FROM sessions").await.unwrap();
+            crate::common::rows::clear(&db, "sessions").await;
         })
     }));
     let location = fed

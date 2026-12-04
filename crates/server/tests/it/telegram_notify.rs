@@ -16,7 +16,7 @@ use oauth_server::{
     jobs::outbox::{Report, run_once},
     telegram::BotApi,
 };
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -43,7 +43,7 @@ async fn rows(f: &Fixture, channel: Channel) -> Vec<outbox::Model> {
 }
 
 async fn clear_outbox(f: &Fixture) {
-    f.db.execute_unprepared("DELETE FROM outbox").await.unwrap();
+    crate::common::rows::clear(&f.db, "outbox").await;
 }
 
 async fn admin_token(f: &Fixture) -> String {
@@ -165,9 +165,14 @@ async fn undeliverable_notices_die_and_outages_retry() {
     let report = deliver(&f).await;
     assert_eq!((report.retrying, report.dead), (1, 0));
     f.bot().fail_with(403);
-    f.db.execute_unprepared("UPDATE outbox SET next_attempt_at = now() - interval '1 s'")
-        .await
-        .unwrap();
+    crate::common::rows::backdate(
+        &f.db,
+        "outbox",
+        "next_attempt_at",
+        chrono::Duration::seconds(1),
+        None,
+    )
+    .await;
     assert_eq!(deliver(&f).await.dead, 1, "a blocked bot is permanent");
     f.bot().fail_with(0);
     f.bot().take_messages();
@@ -175,9 +180,7 @@ async fn undeliverable_notices_die_and_outages_retry() {
     // Unlinked after queueing: looked up at send time, dead, never retried.
     clear_outbox(&f).await;
     reset_password(&f, &admin).await;
-    f.db.execute_unprepared("DELETE FROM telegram_links")
-        .await
-        .unwrap();
+    crate::common::rows::clear(&f.db, "telegram_links").await;
     assert_eq!(deliver(&f).await.dead, 1);
     assert!(f.bot().take_messages().is_empty());
     let dead = &rows(&f, Channel::Telegram).await[0];

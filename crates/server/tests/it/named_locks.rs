@@ -16,7 +16,7 @@ use oauth_server::{
     jobs::{self, outbox, sweeper},
     provision::{self, Options},
 };
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 /// Waits briefly: `task` must still be blocked.
@@ -33,7 +33,7 @@ async fn finishes<T>(task: JoinHandle<T>, what: &str) -> T {
 }
 
 async fn migrated() -> (common::TestDb, DatabaseConnection) {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     db::migrate(&conn).await.unwrap();
     (pg, conn)
@@ -41,21 +41,24 @@ async fn migrated() -> (common::TestDb, DatabaseConnection) {
 
 #[tokio::test]
 async fn take_waits_and_try_take_skips_until_the_holder_ends() {
+    crate::common::require_postgres!(
+        "a second replica holding a job lock (SKIP LOCKED); SQLite is single-instance and try_take always succeeds (sqlite_backend covers its semantics)"
+    );
     let (_pg, conn) = migrated().await;
     // A name used for the first time is created and taken.
-    let holder = conn.begin().await.unwrap();
+    let holder = oauth_server::db::begin(&conn).await.unwrap();
     assert!(locks::try_take(&conn, &holder, "test:a").await.unwrap());
 
     let waiter = tokio::spawn({
         let conn = conn.clone();
         async move {
-            let txn = conn.begin().await.unwrap();
+            let txn = oauth_server::db::begin(&conn).await.unwrap();
             locks::take(&txn, "test:a").await.unwrap();
             txn
         }
     });
     assert_waiting(&waiter, "take").await;
-    let other = conn.begin().await.unwrap();
+    let other = oauth_server::db::begin(&conn).await.unwrap();
     assert!(!locks::try_take(&conn, &other, "test:a").await.unwrap());
     // Other names are independent.
     assert!(locks::try_take(&conn, &other, "test:b").await.unwrap());
@@ -64,23 +67,26 @@ async fn take_waits_and_try_take_skips_until_the_holder_ends() {
     // Released at commit: the waiter gets it, and holds it in turn.
     holder.commit().await.unwrap();
     let second = finishes(waiter, "take").await;
-    let probe = conn.begin().await.unwrap();
+    let probe = oauth_server::db::begin(&conn).await.unwrap();
     assert!(!locks::try_take(&conn, &probe, "test:a").await.unwrap());
     probe.rollback().await.unwrap();
 
     // Released at rollback too.
     second.rollback().await.unwrap();
-    let probe = conn.begin().await.unwrap();
+    let probe = oauth_server::db::begin(&conn).await.unwrap();
     assert!(locks::try_take(&conn, &probe, "test:a").await.unwrap());
     probe.commit().await.unwrap();
 }
 
 #[tokio::test]
 async fn jobs_and_outbox_runs_skip_while_another_replica_holds_their_lock() {
+    crate::common::require_postgres!(
+        "a second replica holding a job lock (SKIP LOCKED); SQLite is single-instance and try_take always succeeds (sqlite_backend covers its semantics)"
+    );
     let (_pg, conn) = migrated().await;
     let now = Utc::now().fixed_offset();
 
-    let holder = conn.begin().await.unwrap();
+    let holder = oauth_server::db::begin(&conn).await.unwrap();
     assert!(
         jobs::try_lock(&conn, &holder, jobs::SWEEPER_LOCK)
             .await
@@ -124,7 +130,7 @@ applications:
 #[tokio::test]
 async fn apply_waits_for_another_apply_of_the_tenant() {
     let f = Fixture::new().await;
-    let holder = f.db.begin().await.unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
     locks::take(&holder, &locks::per_tenant("apply", f.tenant.id))
         .await
         .unwrap();
@@ -151,7 +157,7 @@ async fn apply_waits_for_another_apply_of_the_tenant() {
 
 #[tokio::test]
 async fn replicas_migrating_a_fresh_database_at_once_serialize() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let starts: Vec<_> = (0..3)
         .map(|_| {

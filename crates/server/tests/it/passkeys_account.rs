@@ -12,7 +12,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use ciborium::Value as Cbor;
 use entity::webauthn_credentials;
-use sea_orm::{ConnectionTrait, EntityTrait};
+use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 
 fn pw() -> Value {
@@ -184,9 +184,7 @@ async fn registration_requires_reauth_and_a_valid_credential() {
         StatusCode::BAD_REQUEST
     );
     // (Many password checks so far: start a fresh rate-limit window.)
-    f.db.execute_unprepared("DELETE FROM rate_limit_buckets")
-        .await
-        .unwrap();
+    crate::common::rows::clear(&f.db, "rate_limit_buckets").await;
     let (status, _) = register(&f, &token, &mut auth, pw(), &none).await;
     assert_eq!(status, StatusCode::CONFLICT);
     // The creation options exclude what is registered.
@@ -330,9 +328,7 @@ async fn passkey_attempts_are_rate_limited_per_account() {
     let token = mint_user_token(&f.db, &f.config, &f.tenant, &f.user).await;
     let mut auth = Authenticator::new(Alg::Es256, T);
     register_ok(&f, &token, &mut auth).await;
-    f.db.execute_unprepared("DELETE FROM rate_limit_buckets")
-        .await
-        .unwrap();
+    crate::common::rows::clear(&f.db, "rate_limit_buckets").await;
     let url = common::browser::authorize_url("web-app", common::flow::WEB_CB, "openid", &[]);
     let bad = Tweak {
         corrupt_signature: true,

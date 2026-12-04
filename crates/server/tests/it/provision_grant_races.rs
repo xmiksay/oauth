@@ -27,8 +27,8 @@ use oauth_server::{
     provision::{self, Options, Report},
 };
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QuerySelect,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -48,15 +48,21 @@ async fn apply(f: &Fixture, yaml: &str) -> anyhow::Result<Report> {
 /// Holds `extra-app` `FOR KEY SHARE`, so apply's `FOR UPDATE` on it waits.
 async fn hold_extra(f: &Fixture) -> DatabaseTransaction {
     let extra = app_by_client_id(&f.db, f.tenant.id, "extra-app").await;
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM applications WHERE id = $1 FOR KEY SHARE",
-            [extra.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        entity::applications::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::applications::Column::Id,
+                extra.id,
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::KeyShare)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     holder
 }
 
@@ -93,6 +99,9 @@ fn assert_deleted(report: &Report, client_ids: &[&str]) {
 
 #[tokio::test]
 async fn a_device_code_redemption_racing_the_deletion_of_its_client_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     let f = Fixture::new().await;
     apply(
         &f,
@@ -174,6 +183,9 @@ applications:
 
 #[tokio::test]
 async fn an_admin_consent_racing_the_deletion_of_its_client_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     let (token, body) = consented(&f).await;
     let holder = hold_extra(&f).await;
@@ -188,6 +200,9 @@ async fn an_admin_consent_racing_the_deletion_of_its_client_does_not_deadlock() 
 
 #[tokio::test]
 async fn an_admin_consent_racing_the_deletion_of_its_resource_does_not_deadlock() {
+    crate::common::require_postgres!(
+        "Postgres deadlock regression asserting one ordering of two concurrent writers; SQLite serializes writers (no deadlock possible) and which goes first is timing-dependent"
+    );
     let f = Fixture::new().await;
     let (token, body) = consented(&f).await;
     let holder = hold_extra(&f).await;
@@ -204,10 +219,13 @@ applications:
 
 #[tokio::test]
 async fn apply_stops_on_a_declared_app_created_after_it_locked_the_apps() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     // An admin holds `web-app` and creates the app the file declares; apply
     // lists the (still invisible) apps, then waits on `web-app`.
-    let admin = f.db.begin().await.unwrap();
+    let admin = oauth_server::db::begin(&f.db).await.unwrap();
     applications::Entity::find_by_id(f.web.id)
         .lock_exclusive()
         .one(&admin)
@@ -277,16 +295,25 @@ applications:
 /// grant `web-app` → `orders` for `scopes`, then lets apply go on. Returns
 /// apply's error.
 async fn apply_around_late_grant(f: &Fixture, yaml: &str, scopes: &[&str]) -> String {
-    let holder = f.db.begin().await.unwrap();
-    holder
-        .execute_raw(sea_orm::Statement::from_sql_and_values(
-            sea_orm::DbBackend::Postgres,
-            "SELECT 1 FROM app_scopes WHERE application_id = $1 AND value = 'Ledger.Read' \
-             FOR UPDATE",
-            [f.ledger.id.into()],
-        ))
-        .await
-        .unwrap();
+    let holder = oauth_server::db::begin(&f.db).await.unwrap();
+    {
+        use oauth_server::db::lock::{LockRows, RowLock};
+        use sea_orm::{ConnectionTrait, EntityTrait, QueryFilter};
+        entity::app_scopes::Entity::find()
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_scopes::Column::ApplicationId,
+                f.ledger.id,
+            ))
+            .filter(sea_orm::ColumnTrait::eq(
+                &entity::app_scopes::Column::Value,
+                "Ledger.Read",
+            ))
+            .lock_rows(holder.get_database_backend(), RowLock::Update)
+            .one(&holder)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     let late = async {
         wait_for_lock_waiter(&f.db).await;
         let values: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
@@ -331,6 +358,9 @@ async fn assert_nothing_written(f: &Fixture, late_scopes: &[&str]) {
 
 #[tokio::test]
 async fn apply_stops_on_a_grant_holding_a_removed_scope_created_after_it_locked_the_grants() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     apply(&f, ORDERS).await.unwrap();
     // The file drops `Orders.Write`; the late admin grant holds it.
@@ -342,6 +372,9 @@ async fn apply_stops_on_a_grant_holding_a_removed_scope_created_after_it_locked_
 
 #[tokio::test]
 async fn apply_stops_on_a_declared_admin_consent_created_after_it_locked_the_grants() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     apply(&f, ORDERS).await.unwrap();
     // The file declares the admin consent the late grant is (it would adopt

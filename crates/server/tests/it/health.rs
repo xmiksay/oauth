@@ -9,7 +9,7 @@ use sea_orm::DatabaseConnection;
 
 #[tokio::test]
 async fn probes_against_real_database() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
 
     let state = AppState::new(

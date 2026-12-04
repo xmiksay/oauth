@@ -25,7 +25,7 @@ use oauth_server::{
     jobs::outbox::{Report, run_once},
     tokens::jwt,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -182,7 +182,7 @@ async fn rp_failures_are_retried_or_given_up() {
             },
         ),
     ] {
-        f.db.execute_unprepared("DELETE FROM outbox").await.unwrap();
+        crate::common::rows::clear(&f.db, "outbox").await;
         rp.status.store(status, Ordering::SeqCst);
         let (mut browser, tokens) = f.web_tokens("openid", "ann@example.com").await;
         browser
@@ -191,7 +191,7 @@ async fn rp_failures_are_retried_or_given_up() {
         assert_eq!(deliver(&f).await, expected, "{status}");
     }
     // A URI removed before delivery: the row is dead, nothing sent.
-    f.db.execute_unprepared("DELETE FROM outbox").await.unwrap();
+    crate::common::rows::clear(&f.db, "outbox").await;
     rp.status.store(200, Ordering::SeqCst);
     let (mut browser, tokens) = f.web_tokens("openid", "ann@example.com").await;
     browser

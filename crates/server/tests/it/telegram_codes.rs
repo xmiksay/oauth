@@ -124,44 +124,38 @@ async fn codes_of_disabled_users_and_tenants_are_spent() {
     let ann_code = f.link_code(&ann_token).await;
     let bob_code = f.link_code(&bob_token).await;
     let db = &f.db;
-    let sql = |q: String| async move { db.execute_unprepared(&q).await.unwrap() };
+    let set_disabled = |table: &'static str, id: uuid::Uuid, disabled: bool| async move {
+        let update = sea_orm::sea_query::Query::update()
+            .table(table)
+            .value("disabled", disabled)
+            .and_where(sea_orm::sea_query::ExprTrait::eq(
+                sea_orm::sea_query::Expr::col("id"),
+                id,
+            ))
+            .to_owned();
+        db.execute(&update).await.unwrap();
+    };
     let invalid = |reply: Option<String>| {
         assert!(reply.unwrap().contains("invalid or has expired"));
     };
 
-    sql(format!(
-        "UPDATE users SET disabled = true WHERE id = '{}'",
-        f.user.id
-    ))
-    .await;
+    set_disabled("users", f.user.id, true).await;
     invalid(
         f.bot_says(CHAT, "private", &format!("/start {ann_code}"))
             .await,
     );
-    sql(format!(
-        "UPDATE users SET disabled = false WHERE id = '{}'",
-        f.user.id
-    ))
-    .await;
+    set_disabled("users", f.user.id, false).await;
     invalid(
         f.bot_says(CHAT, "private", &format!("/start {ann_code}"))
             .await,
     );
 
-    sql(format!(
-        "UPDATE tenants SET disabled = true WHERE id = '{}'",
-        f.tenant.id
-    ))
-    .await;
+    set_disabled("tenants", f.tenant.id, true).await;
     invalid(
         f.bot_says(CHAT, "private", &format!("/start {bob_code}"))
             .await,
     );
-    sql(format!(
-        "UPDATE tenants SET disabled = false WHERE id = '{}'",
-        f.tenant.id
-    ))
-    .await;
+    set_disabled("tenants", f.tenant.id, false).await;
     invalid(
         f.bot_says(CHAT, "private", &format!("/start {bob_code}"))
             .await,

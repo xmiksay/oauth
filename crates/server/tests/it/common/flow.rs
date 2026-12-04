@@ -95,7 +95,16 @@ impl Fixture {
         self.bot.as_ref().expect("a Telegram fixture")
     }
 
+    /// [`Fixture::new`] on SQLite, whatever the run's backend.
+    pub async fn sqlite() -> Self {
+        Self::build_on(super::start_sqlite(), &[], false).await
+    }
+
     async fn build(env: &[(&'static str, &str)], telegram: bool) -> Self {
+        Self::build_on(super::start_db().await, env, telegram).await
+    }
+
+    async fn build_on(db: TestDb, env: &[(&'static str, &str)], telegram: bool) -> Self {
         let bot = match telegram {
             true => Some(super::telegram::FakeBot::start().await),
             false => None,
@@ -103,7 +112,7 @@ impl Fixture {
         let bot_env = bot.as_ref().map(super::telegram::env).unwrap_or_default();
         let mut env = env.to_vec();
         env.extend(bot_env.iter().map(|(k, v)| (*k, v.as_str())));
-        let (pg, db, mut config) = super::migrated_db_with(&env).await;
+        let (pg, db, mut config) = super::migrated(db, &env).await;
         // The fake upstream identity provider listens on plain-http loopback.
         config.idp_allow_http_loopback = true;
         let tenant = directory::create_tenant(

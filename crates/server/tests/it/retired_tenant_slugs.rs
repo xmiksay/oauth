@@ -19,7 +19,7 @@ use crate::common::PUBLIC_URL;
 
 #[tokio::test]
 async fn a_regular_tenant_on_a_retired_slug_is_refused() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let cfg = common::config_with(&pg.url, PUBLIC_URL, &[]).unwrap();
     let opts = Options {
@@ -85,7 +85,7 @@ async fn a_regular_tenant_on_a_retired_slug_is_refused() {
 
 #[tokio::test]
 async fn bootstrap_does_not_create_a_tenant_on_a_retired_slug() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let cfg = common::config_with(&pg.url, PUBLIC_URL, &[]).unwrap();
     let admin = Options {

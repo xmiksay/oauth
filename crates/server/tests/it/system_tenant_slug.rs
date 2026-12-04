@@ -33,7 +33,7 @@ fn config(pg: &TestDb, extra: &[(&'static str, &str)]) -> Config {
 
 /// A database bootstrapped with the default `system` slug.
 async fn bootstrapped() -> (TestDb, DatabaseConnection) {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     bootstrap::run(&conn, &config(&pg, &[]), &opts())
         .await
@@ -76,7 +76,7 @@ async fn apex_redirect(conn: &DatabaseConnection, config: &Config) -> Option<Str
 
 #[tokio::test]
 async fn fresh_install_uses_the_configured_slug() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let cfg = config(&pg, &[("SYSTEM_TENANT_SLUG", "config")]);
 
@@ -297,7 +297,7 @@ async fn assert_reserved(conn: &DatabaseConnection, cfg: &Config, slug: &str) {
 
 #[tokio::test]
 async fn a_renamed_away_slug_stays_reserved() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let conn = db::connect(&pg.url).await.unwrap();
     let first = config(&pg, &[("SYSTEM_TENANT_SLUG", "config")]);
     bootstrap::run(&conn, &first, &opts()).await.unwrap();

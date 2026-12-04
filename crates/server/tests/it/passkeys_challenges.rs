@@ -10,7 +10,7 @@ use crate::common::{
 };
 use axum::http::StatusCode;
 use entity::webauthn_challenges;
-use sea_orm::{ConnectionTrait, EntityTrait};
+use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -73,11 +73,7 @@ async fn challenges_are_single_use_scoped_and_expire() {
     // Expired.
     let tx = other.authorize(&openid()).await.unwrap();
     let (_, options) = other.step(&tx, "passkey/options", json!({})).await;
-    f.db.execute_unprepared(
-        "UPDATE webauthn_challenges SET expires_at = now() - interval '1 second'",
-    )
-    .await
-    .unwrap();
+    crate::common::rows::expire(&f.db, "webauthn_challenges", None).await;
     let late = auth.get(&options, &tweak);
     assert_eq!(
         other.step(&tx, "passkey", late).await.0,

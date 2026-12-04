@@ -5,7 +5,7 @@ use crate::common;
 use crate::common::flow::Fixture;
 use entity::{applications, audit_events, users};
 use oauth_server::provision::{self, Options, Report};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
 fn env(name: &str) -> Option<String> {
     match name {
@@ -294,7 +294,7 @@ async fn dry_run_error(
 
 #[tokio::test]
 async fn an_unmigrated_database_is_refused_before_any_write() {
-    let pg = common::start_postgres().await;
+    let pg = common::start_db().await;
     let db = oauth_server::db::connect(&pg.url).await.unwrap();
     let config = common::test_config(&pg.url, common::PUBLIC_URL);
     let err = dry_run_error(&db, &config).await;
@@ -305,12 +305,10 @@ async fn an_unmigrated_database_is_refused_before_any_write() {
     assert!(err.contains("no schema yet"), "{err}");
 
     oauth_server::db::migrate(&db).await.unwrap();
-    db.execute_unprepared(&format!(
-        "DELETE FROM seaql_migrations WHERE version = '{}'",
-        migration::BASELINE
-    ))
-    .await
-    .unwrap();
+    migration::seaql_migrations::Entity::delete_by_id(migration::BASELINE)
+        .exec(&db)
+        .await
+        .unwrap();
     let err = dry_run_error(&db, &config).await;
     assert!(err.contains("1 migration(s) behind"), "{err}");
 }

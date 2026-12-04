@@ -21,7 +21,7 @@ use entity::{
 use oauth_server::directory;
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect,
-    TransactionTrait, sea_query::Expr,
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -30,7 +30,7 @@ const EMAIL: &str = "ann@example.com";
 
 /// An admin action as it starts: the user row locked `FOR UPDATE`.
 async fn admin_holding(f: &Fixture, user_id: Uuid) -> DatabaseTransaction {
-    let txn = f.db.begin().await.unwrap();
+    let txn = oauth_server::db::begin(&f.db).await.unwrap();
     users::Entity::find_by_id(user_id)
         .lock_exclusive()
         .one(&txn)
@@ -239,6 +239,9 @@ async fn federated_sign_in_refuses_a_user_disabled_while_it_waited() {
 /// the device stops polling at once.
 #[tokio::test]
 async fn device_deny_waits_for_a_user_deletion() {
+    crate::common::require_postgres!(
+        "orchestrates an interleaving of two concurrent writers under row locks; SQLite serializes writers, so it cannot occur"
+    );
     let f = Fixture::new().await;
     let (mut browser, _) = f.web_tokens("openid", EMAIL).await;
     enable(&f, &f.spa).await;

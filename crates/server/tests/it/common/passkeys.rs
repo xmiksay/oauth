@@ -7,7 +7,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use entity::users;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set};
 
 use super::{
     authenticator::{Alg, Authenticator, Tweak},
@@ -149,9 +149,7 @@ pub async fn last_failure(f: &Fixture, user: &users::Model) -> Value {
 /// the audited `reason`.
 pub async fn refused(f: &Fixture, auth: &mut Authenticator, tweak: Tweak, reason: &str) {
     // Many cases in a row would trip the per-account limit (tested elsewhere).
-    f.db.execute_unprepared("DELETE FROM rate_limit_buckets")
-        .await
-        .unwrap();
+    crate::common::rows::clear(&f.db, "rate_limit_buckets").await;
     let (status, resp) = sign_in(f, auth, &tweak).await;
     assert_eq!(
         (status, resp["error"].as_str()),

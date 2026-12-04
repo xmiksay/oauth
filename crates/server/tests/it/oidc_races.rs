@@ -154,7 +154,6 @@ async fn refresh_narrowed_to_oidc_keeps_the_resource() {
 #[tokio::test]
 async fn revocation_during_a_rotation_leaves_no_live_token() {
     use oauth_server::tokens::refresh::{self, NewRefresh};
-    use sea_orm::TransactionTrait;
 
     let f = Fixture::new().await;
     let (_, tokens) = f
@@ -169,7 +168,7 @@ async fn revocation_during_a_rotation_leaves_no_live_token() {
         .unwrap();
 
     // Another request mid-rotation: A rotated and B inserted, uncommitted.
-    let txn = f.db.begin().await.unwrap();
+    let txn = oauth_server::db::begin(&f.db).await.unwrap();
     assert!(
         refresh::mark_rotated(&txn, a.id, a.family_id)
             .await

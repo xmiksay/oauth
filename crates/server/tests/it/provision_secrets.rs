@@ -9,7 +9,7 @@ use crate::common::{
 use axum::http::{Method, StatusCode};
 use entity::client_secrets;
 use oauth_server::provision::{self, Options, Report};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::{Value, json};
 
 const VAR: &str = "OAUTH_APPLY_DEPLOYER_SECRET";
@@ -229,11 +229,14 @@ async fn an_expired_declared_secret_fails_naming_the_app() {
     let f = Fixture::new().await;
     apply(&f, WITH_ENV, Some(A)).await;
     let id = secrets(&f).await[0].id;
-    f.db.execute_unprepared(&format!(
-        "UPDATE client_secrets SET expires_at = now() - interval '1 day' WHERE id = '{id}'"
-    ))
-    .await
-    .unwrap();
+    crate::common::rows::backdate(
+        &f.db,
+        "client_secrets",
+        "expires_at",
+        chrono::Duration::days(1),
+        Some(id),
+    )
+    .await;
     let err = format!(
         "{:#}",
         apply_with(&f, WITH_ENV, Some(A), false).await.unwrap_err()
@@ -256,12 +259,18 @@ async fn managed_secrets_never_expire_when_the_tenant_allows_it() {
     let first = secrets(&f).await;
     assert!(first[0].expires_at.is_some(), "180 days by default");
 
-    f.db.execute_unprepared(&format!(
-        "UPDATE tenants SET allow_non_expiring_secrets = true WHERE id = '{}'",
-        f.tenant.id
-    ))
-    .await
-    .unwrap();
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::AllowNonExpiringSecrets,
+            sea_orm::sea_query::Expr::value(true),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::tenants::Column::Id,
+            f.tenant.id,
+        ))
+        .exec(&f.db)
+        .await
+        .unwrap();
     // The lifetime is fixed at registration: an unchanged value keeps it.
     assert!(apply(&f, WITH_ENV, Some(A)).await.changes.is_empty());
     assert!(secrets(&f).await[0].expires_at.is_some());

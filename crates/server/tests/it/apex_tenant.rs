@@ -22,7 +22,7 @@ use oauth_server::{
     db,
     directory::{self, NewTenant, builtin_apps},
 };
-use sea_orm::ConnectionTrait;
+use sea_orm::{EntityTrait, QueryFilter};
 use serde_json::{Value, json};
 
 const DISCOVERY: &str = "/.well-known/openid-configuration";
@@ -111,7 +111,16 @@ async fn the_telegram_webhook_stays_a_reserved_apex_path() {
 #[tokio::test]
 async fn a_disabled_apex_tenant_is_not_served() {
     let f = apex_fixture().await;
-    f.db.execute_unprepared("UPDATE tenants SET disabled = true WHERE slug = 'contoso'")
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::Disabled,
+            sea_orm::sea_query::Expr::value(true),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::tenants::Column::Slug,
+            "contoso",
+        ))
+        .exec(&f.db)
         .await
         .unwrap();
     assert_eq!(
@@ -298,14 +307,32 @@ async fn startup_requires_an_enabled_regular_apex_tenant() {
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains("no such tenant"), "{err:#}");
-    f.db.execute_unprepared("UPDATE tenants SET disabled = true WHERE slug = 'contoso'")
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::Disabled,
+            sea_orm::sea_query::Expr::value(true),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::tenants::Column::Slug,
+            "contoso",
+        ))
+        .exec(&f.db)
         .await
         .unwrap();
     let err = db::migrate_and_reconcile(&f.db, &with_apex(T))
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains("disabled"), "{err:#}");
-    f.db.execute_unprepared("UPDATE tenants SET disabled = false WHERE slug = 'contoso'")
+    entity::tenants::Entity::update_many()
+        .col_expr(
+            entity::tenants::Column::Disabled,
+            sea_orm::sea_query::Expr::value(false),
+        )
+        .filter(sea_orm::ColumnTrait::eq(
+            &entity::tenants::Column::Slug,
+            "contoso",
+        ))
+        .exec(&f.db)
         .await
         .unwrap();
 

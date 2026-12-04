@@ -8,7 +8,7 @@ use crate::common::{
     seed::{add_role, assign_role},
 };
 use axum::http::{Method, StatusCode};
-use sea_orm::ConnectionTrait;
+use sea_orm::ActiveModelTrait;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -23,21 +23,19 @@ async fn set_web(f: &Fixture, body: Value) {
 
 /// A group named `name`, with the fixture user as a member when `member`.
 async fn add_group(f: &Fixture, name: &str, member: bool) -> Uuid {
-    let id = Uuid::now_v7();
-    let mut sql = format!(
-        "INSERT INTO groups (id, tenant_id, display_name, display_name_key) \
-         VALUES ('{id}', '{t}', '{name}', '{key}');",
-        t = f.tenant.id,
-        key = entity::fold::key(name),
-    );
-    if member {
-        sql += &format!(
-            "INSERT INTO group_members (tenant_id, group_id, user_id) VALUES ('{t}', '{id}', '{u}');",
-            t = f.tenant.id,
-            u = f.user.id
-        );
+    let id = entity::groups::ActiveModel {
+        id: sea_orm::ActiveValue::Set(Uuid::now_v7()),
+        tenant_id: sea_orm::ActiveValue::Set(f.tenant.id),
+        display_name: sea_orm::ActiveValue::Set(name.into()),
+        ..Default::default()
     }
-    f.db.execute_unprepared(&sql).await.unwrap();
+    .insert(&f.db)
+    .await
+    .unwrap()
+    .id;
+    if member {
+        crate::common::rows::add_memberships(&f.db, f.tenant.id, &[id], f.user.id).await;
+    }
     id
 }
 
@@ -135,19 +133,8 @@ async fn overage_becomes_hasgroups_in_the_id_token() {
     )
     .await;
     // 200 more groups make 201 memberships: one over the limit.
-    f.db.execute_unprepared(&format!(
-        "WITH g AS (
-             INSERT INTO groups (id, tenant_id, display_name, display_name_key)
-             SELECT gen_random_uuid(), '{t}', 'g' || i, 'g' || i FROM generate_series(1, 200) i
-             RETURNING id
-         )
-         INSERT INTO group_members (tenant_id, group_id, user_id)
-         SELECT '{t}', id, '{u}' FROM g",
-        t = f.tenant.id,
-        u = f.user.id,
-    ))
-    .await
-    .unwrap();
+    let groups = crate::common::rows::add_groups(&f.db, f.tenant.id, "g", 200).await;
+    crate::common::rows::add_memberships(&f.db, f.tenant.id, &groups, f.user.id).await;
     let (_, tokens) = f.web_tokens("openid", "ann@example.com").await;
     let id = id_claims(&f, &tokens).await;
     assert!(id.get("groups").is_none());
