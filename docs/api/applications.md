@@ -7,7 +7,7 @@ GlobalAdmin, ApplicationAdmin, `ReadWrite.All`.
 | Method & path | Body | Response |
 |---|---|---|
 | `GET applications` *paged* `?search=` (name, client_id) | – | `Application`s |
-| `POST applications` | `{ display_name, client_id?, client_type? (confidential), redirect_uris?, post_logout_redirect_uris?, web_origins?, identifier_uri?, access_token_format?, signing_alg?, groups_claim_format?, id_token_groups? (none), id_token_roles? (none), assignment_required? (false), access_token_ttl_secs?, refresh_token_ttl_secs?, device_code_enabled? (false), mfa_policy? (inherit), backchannel_logout_uri? (null), backchannel_logout_session_required? (false) }` | 201 `Application` |
+| `POST applications` | `{ display_name, client_id?, client_type? (confidential), redirect_uris?, post_logout_redirect_uris?, web_origins?, identifier_uri?, access_token_format?, signing_alg?, groups_claim_format?, id_token_groups? (none), id_token_roles? (none), assignment_required? (false), access_token_ttl_secs?, refresh_token_ttl_secs?, device_code_enabled? (false), pkce_required? (true), mfa_policy? (inherit), backchannel_logout_uri? (null), backchannel_logout_session_required? (false) }` | 201 `Application` |
 | `GET applications/{id}` | – | `Application` |
 | `PATCH applications/{id}` | same fields except `client_id`, `client_type` (immutable → 400); `identifier_uri: null` clears it | `Application` |
 | `DELETE applications/{id}` | – | 204 (everything of the app cascades) |
@@ -71,6 +71,15 @@ Validation:
   grant (`/oauth2/devicecode` + the `device_code` token grant, see
   [../device_code.md](../device_code.md)).
   Not settable on built-in apps (403).
+- `pkce_required` (boolean, default `true`): `false` lets the app send
+  authorization requests without a PKCE `code_challenge`, for relying
+  parties that can't send one (they still authenticate with their client
+  secret at the token endpoint). Only for confidential clients: `false` on a
+  public client is 400 (`client_type` is fixed, so an app can't become
+  public while it's `false`). A challenge the app does send is verified as
+  always, and a code issued without one refuses any `code_verifier`
+  (`invalid_grant`). A credential change (see privileged apps in
+  [management.md](management.md)); not settable on built-in apps (403).
 - `mfa_policy` `inherit|required` (default `inherit`; a GlobalAdmin may set
   it on built-in apps too): `required` makes every sign-in to the app — as
   the client, or when its scopes are requested as the resource — multi-factor

@@ -63,6 +63,7 @@ pub fn view(a: &applications::Model) -> Value {
         "access_token_ttl_secs": a.access_token_ttl_secs,
         "refresh_token_ttl_secs": a.refresh_token_ttl_secs,
         "device_code_enabled": a.device_code_enabled,
+        "pkce_required": a.pkce_required,
         "mfa_policy": a.mfa_policy.to_value(),
         "backchannel_logout_uri": a.backchannel_logout_uri,
         "backchannel_logout_session_required": a.backchannel_logout_session_required,
@@ -149,6 +150,7 @@ pub(crate) fn new_row(
         groups_claim_format: Set(GroupsClaimFormat::Id),
         id_token_groups: Set(IdTokenGroups::None),
         id_token_roles: Set(IdTokenRoles::None),
+        pkce_required: Set(true),
         ..Default::default()
     };
     if client_type == ClientType::Public {
@@ -234,7 +236,8 @@ pub async fn update(
         }
     }
     // Each opens a way to obtain the app's tokens (or, for the back-channel
-    // URI, its users' session ids), like a credential.
+    // URI, its users' session ids; for PKCE, a stolen code), like a
+    // credential.
     if fields.iter().any(|f| {
         matches!(
             *f,
@@ -242,6 +245,7 @@ pub async fn update(
                 | "post_logout_redirect_uris"
                 | "web_origins"
                 | "device_code_enabled"
+                | "pkce_required"
                 | "backchannel_logout_uri"
         )
     }) {

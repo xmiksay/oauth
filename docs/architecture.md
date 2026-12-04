@@ -96,7 +96,7 @@ for the database TLS connection; that is the TLS stack's choice, not ours.)
 | Upstream ID tokens | RS256 / ES256 / EdDSA verified with AWS-LC via `jsonwebtoken`; the algorithm comes from the JWK, never the token — [federation.md](federation.md#security-model) |
 | Bearer values (session and device cookies, codes, refresh / opaque access tokens, client secrets, recovery codes, email link tokens, upstream `state`) | 256 random bits from AWS-LC; stored as SHA-256 only, looked up by hash (secrets compared in constant time) |
 | TOTP | HMAC-SHA-1 (AWS-LC), 6 digits, 30 s, ±1 step, last used step stored (no replay) |
-| PKCE | S256 only, required for every client |
+| PKCE | S256 only; required for every client except confidential ones that opted out (`pkce_required: false`), which still authenticate with their secret |
 | `kid` | RFC 7638 JWK thumbprint (SHA-256) |
 | Passkeys | WebAuthn assertions verified with AWS-LC (ES256 P-256, EdDSA Ed25519, RS256 ≥ 2048 bits); challenges stored as SHA-256 — [passkeys.md](passkeys.md) |
 | Passwords | argon2id (`argon2` crate), OWASP params m = 19 MiB, t = 2, p = 1; salt and one-time passwords from AWS-LC's RNG |
@@ -128,7 +128,7 @@ migration transaction). Deleting a tenant cascades to everything it owns.
 | `user_totp` · `user_recovery_codes` | sealed TOTP secret + `confirmed_at`; SHA-256 code hashes + `used_at` |
 | `groups` · `group_members` | static groups; members are users; `display_name` unique per tenant case-insensitively (index on `(tenant_id, lower(display_name))`); a membership is `manual` (an admin added it) and/or kept by an IdP's group mappings (`idp_id`) — [federation.md](federation.md#group-mappings) |
 | `directory_role_assignments` | (user, role) unique; role GlobalAdmin\|ApplicationAdmin\|UserAdmin |
-| `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
+| `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `pkce_required` (`false` only for confidential clients, DB CHECK), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
 | `client_secrets` | SHA-256 hash, display `hint`, optional `expires_at` (`NULL` only where the tenant's `allow_non_expiring_secrets` allowed it at creation), `expiry_notified_at` (expiry warning queued); generated or caller-supplied value; many per app for rotation; `managed` = registered or adopted by `oauth apply` (`client_secret_env`) |
 | `app_scopes` · `app_roles` | delegated scopes (`admin_consent_required`) and app roles (`allowed_member_types` ⊆ {user, application}); `value` unique per app |
 | `app_required_permissions` | client app → resource app, exactly one of `scope_id` / `app_role_id` (FK’d through the resource app) |
@@ -162,7 +162,10 @@ FKs: sessions and codes are swept while the tokens they produced live on.
 ### Authorization request (`/oauth2/authorize`)
 
 - `response_type=code` only, `response_mode=query` only; PKCE
-  `code_challenge_method=S256` mandatory for every client; `request` /
+  `code_challenge_method=S256` mandatory for every client, except that a
+  confidential client with `pkce_required: false` may send no
+  `code_challenge` at all (one that is sent is checked in full; a lone
+  `code_challenge_method` is `invalid_request`); `request` /
   `request_uri` → `request_not_supported`.
 - `redirect_uri` is required and must equal a registered URI exactly, except
   RFC 8252 loopback: a URI registered as `http://127.0.0.1/…` or
@@ -223,7 +226,10 @@ checked before consent and on every token grant: [consent.md](consent.md).
   `oauth_client_auth_rate_limited_total{endpoint}`.
 - `authorization_code`: code must belong to the client, be unexpired and
   unconsumed, `redirect_uri` must match, PKCE verified — all **before** the
-  atomic consume, so nobody without the verifier can burn a code. Consume
+  atomic consume, so nobody without the verifier can burn a code. A code
+  issued without a `code_challenge` refuses any `code_verifier`
+  (`invalid_grant`, downgrade protection, RFC 9700 §2.1.1) and is redeemable
+  only while its client still has `pkce_required: false`. Consume
   and token issuance share one DB transaction: a concurrent redemption waits
   on the code's row lock, then finds it consumed. The code's session must
   still exist: the transaction locks its user, its client and resource apps

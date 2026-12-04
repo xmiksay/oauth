@@ -17,6 +17,8 @@ const derivedOrigins = computed(() =>
   (app.value?.effective_web_origins ?? []).filter((o) => !app.value?.web_origins.includes(o)),
 )
 const deviceCode = ref(false)
+const pkceRequired = ref(true)
+const isConfidential = computed(() => app.value?.client_type === 'confidential')
 const backchannelUri = ref('')
 const backchannelSid = ref(false)
 const hasBackchannel = computed(() => backchannelUri.value.trim() !== '')
@@ -28,6 +30,7 @@ watchEffect(() => {
   postLogout.value = (app.value?.post_logout_redirect_uris ?? []).join('\n')
   origins.value = (app.value?.web_origins ?? []).join('\n')
   deviceCode.value = app.value?.device_code_enabled ?? false
+  pkceRequired.value = app.value?.pkce_required ?? true
   backchannelUri.value = app.value?.backchannel_logout_uri ?? ''
   backchannelSid.value = app.value?.backchannel_logout_session_required ?? false
 })
@@ -40,6 +43,7 @@ async function save() {
       post_logout_redirect_uris: parseLines(postLogout.value),
       web_origins: parseLines(origins.value),
       device_code_enabled: deviceCode.value,
+      pkce_required: pkceRequired.value,
       backchannel_logout_uri: backchannelUri.value.trim() || null,
       // Meaningless without a URI: clearing the URI clears the flag.
       backchannel_logout_session_required: hasBackchannel.value && backchannelSid.value,
@@ -137,6 +141,24 @@ async function save() {
         <span class="muted block">For devices without a usable browser (TVs, command-line tools):
           the device shows a code that the user enters at /device on this tenant's sign-in host
           (RFC 8628). Needs no redirect URI.</span>
+      </span>
+    </label>
+    <label
+      v-if="isConfidential"
+      class="flex items-start gap-2 text-sm"
+    >
+      <input
+        id="aa-pkce"
+        v-model="pkceRequired"
+        type="checkbox"
+        class="mt-1"
+        :disabled="!canEditConfig"
+      >
+      <span>
+        <span class="font-medium">Require PKCE</span>
+        <span class="muted block">Turn off only for an app that can't send a PKCE code_challenge:
+          its sign-ins then rely on the client secret alone. PKCE that the app does send is still
+          verified. Public clients always need it.</span>
       </span>
     </label>
     <div>

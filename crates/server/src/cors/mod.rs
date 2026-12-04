@@ -244,6 +244,7 @@ mod tests {
             access_token_ttl_secs: 3600,
             refresh_token_ttl_secs: 3600,
             device_code_enabled: false,
+            pkce_required: true,
             mfa_policy: entity::enums::AppMfaPolicy::Inherit,
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,

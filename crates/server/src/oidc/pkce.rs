@@ -29,9 +29,101 @@ pub fn verify_s256(verifier: &str, challenge: &str) -> bool {
     valid_verifier(verifier) && ct_eq(challenge_for(verifier).as_bytes(), challenge.as_bytes())
 }
 
+/// The authorization request's challenge: `None` only when the client opted
+/// out of PKCE and sent none. A challenge that IS sent is checked in full
+/// either way, and `code_challenge_method` without a challenge is refused.
+pub fn request_challenge<'a>(
+    challenge: Option<&'a str>,
+    method: Option<&str>,
+    required: bool,
+) -> Result<Option<&'a str>, &'static str> {
+    if challenge.is_none() && method.is_none() && !required {
+        return Ok(None);
+    }
+    let Some(challenge) = challenge.filter(|c| valid_challenge(c)) else {
+        return Err("a valid PKCE code_challenge is required");
+    };
+    if method != Some("S256") {
+        return Err("code_challenge_method must be S256");
+    }
+    Ok(Some(challenge))
+}
+
+/// Token-side PKCE check of an authorization code. A code issued without a
+/// challenge (stored empty) refuses any `code_verifier` (downgrade
+/// protection, RFC 9700 §2.1.1) and is redeemable only while the client
+/// still opts out of PKCE.
+pub fn verify_code(
+    challenge: &str,
+    verifier: Option<&str>,
+    required: bool,
+) -> Result<(), PkceError> {
+    match (challenge.is_empty(), verifier) {
+        (false, Some(verifier)) if verify_s256(verifier, challenge) => Ok(()),
+        (false, Some(_)) => Err(PkceError::Failed),
+        (false, None) => Err(PkceError::MissingVerifier),
+        (true, Some(_)) => Err(PkceError::UnexpectedVerifier),
+        (true, None) if required => Err(PkceError::Failed),
+        (true, None) => Ok(()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PkceError {
+    MissingVerifier,
+    UnexpectedVerifier,
+    Failed,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_challenge_rules() {
+        let s256 = Some("S256");
+        assert_eq!(
+            request_challenge(Some(CHALLENGE), s256, true),
+            Ok(Some(CHALLENGE))
+        );
+        assert_eq!(
+            request_challenge(Some(CHALLENGE), s256, false),
+            Ok(Some(CHALLENGE))
+        );
+        assert!(request_challenge(None, None, true).is_err());
+        assert_eq!(request_challenge(None, None, false), Ok(None));
+        // Opting out never relaxes what is sent.
+        assert!(request_challenge(Some("abc"), s256, false).is_err());
+        assert!(request_challenge(Some(CHALLENGE), Some("plain"), false).is_err());
+        assert!(request_challenge(Some(CHALLENGE), None, false).is_err());
+        assert!(request_challenge(None, s256, false).is_err());
+    }
+
+    #[test]
+    fn verify_code_rules() {
+        assert_eq!(verify_code(CHALLENGE, Some(VERIFIER), true), Ok(()));
+        assert_eq!(verify_code(CHALLENGE, Some(VERIFIER), false), Ok(()));
+        let wrong = format!("{}x", &VERIFIER[..42]);
+        assert_eq!(
+            verify_code(CHALLENGE, Some(&wrong), false),
+            Err(PkceError::Failed)
+        );
+        assert_eq!(
+            verify_code(CHALLENGE, None, false),
+            Err(PkceError::MissingVerifier)
+        );
+        assert_eq!(
+            verify_code("", Some(VERIFIER), false),
+            Err(PkceError::UnexpectedVerifier)
+        );
+        assert_eq!(
+            verify_code("", Some(""), false),
+            Err(PkceError::UnexpectedVerifier)
+        );
+        assert_eq!(verify_code("", None, false), Ok(()));
+        // The client turned PKCE back on after the code was issued.
+        assert_eq!(verify_code("", None, true), Err(PkceError::Failed));
+    }
 
     // RFC 7636 Appendix B.
     const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";

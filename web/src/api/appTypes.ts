@@ -39,6 +39,8 @@ export interface Application {
   refresh_token_ttl_secs: number
   /** Opt-in to the device authorization grant (RFC 8628). */
   device_code_enabled: boolean
+  /** Authorization requests must carry PKCE; `false` only for confidential clients. */
+  pkce_required: boolean
   /** `required`: signing in to this app (as client or requested resource) needs MFA. */
   mfa_policy: AppMfaPolicy
   /** OIDC Back-Channel Logout: where signed logout tokens are POSTed. */
@@ -72,6 +74,7 @@ export type ApplicationPatch = Partial<
     | 'access_token_ttl_secs'
     | 'refresh_token_ttl_secs'
     | 'device_code_enabled'
+    | 'pkce_required'
     | 'mfa_policy'
     | 'backchannel_logout_uri'
     | 'backchannel_logout_session_required'

@@ -117,4 +117,24 @@ describe('AppAuthentication', () => {
     expect((box.element as HTMLInputElement).checked).toBe(true)
     expect(box.attributes('disabled')).toBeDefined()
   })
+
+  it('lets a confidential client stop requiring PKCE and sends only that change', async () => {
+    const w = await mountForm(fakeApp())
+    const box = w.find('#aa-pkce')
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+
+    applications.update.mockResolvedValue(fakeApp({ pkce_required: false }))
+    await box.setValue(false)
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(applications.update).toHaveBeenCalledWith('a1', { pkce_required: false })
+    expect(w.text()).toContain('Saved.')
+  })
+
+  it('hides the PKCE toggle for public clients and disables it when read-only', async () => {
+    const pub = await mountForm(fakeApp({ client_type: 'public' }))
+    expect(pub.find('#aa-pkce').exists()).toBe(false)
+    const builtin = await mountForm(fakeApp({ builtin: true }), ['GlobalAdmin'])
+    expect(builtin.find('#aa-pkce').attributes('disabled')).toBeDefined()
+  })
 })

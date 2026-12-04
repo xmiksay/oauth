@@ -234,18 +234,14 @@ async fn validate(
             "only response_mode=query is supported",
         );
     }
-    let Some(challenge) = get("code_challenge").filter(|c| pkce::valid_challenge(c)) else {
-        return reject(
-            ErrorCode::InvalidRequest,
-            "a valid PKCE code_challenge is required",
-        );
+    let challenge = match pkce::request_challenge(
+        get("code_challenge"),
+        get("code_challenge_method"),
+        client.pkce_required,
+    ) {
+        Ok(challenge) => challenge,
+        Err(msg) => return reject(ErrorCode::InvalidRequest, msg),
     };
-    if get("code_challenge_method") != Some("S256") {
-        return reject(
-            ErrorCode::InvalidRequest,
-            "code_challenge_method must be S256",
-        );
-    }
     if get("state").is_some_and(|s| s.len() > MAX_STATE_LEN)
         || get("nonce").is_some_and(|n| n.len() > MAX_NONCE_LEN)
     {
@@ -281,7 +277,7 @@ async fn validate(
         redirect_uri: redirect_uri.to_owned(),
         state: get("state").map(str::to_owned),
         nonce: get("nonce").map(str::to_owned),
-        code_challenge: challenge.to_owned(),
+        code_challenge: challenge.unwrap_or_default().to_owned(),
         oidc_scopes: scopes.oidc,
         resource_id: scopes.resource_id,
         resource_scopes: scopes.resource_scopes,

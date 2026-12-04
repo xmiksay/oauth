@@ -21,7 +21,9 @@ use super::{
     client_limit::Endpoint,
     device_grant,
     error::{ErrorCode, OAuthError, OAuthResult},
-    form_params, pkce, refresh_grant, scope,
+    form_params,
+    pkce::{self, PkceError},
+    refresh_grant, scope,
 };
 use crate::{
     app::AppState,
@@ -102,6 +104,16 @@ fn required<'a>(params: &'a HashMap<String, String>, key: &str) -> OAuthResult<&
         .ok_or_else(|| OAuthError::invalid_request(format!("{key} is required")))
 }
 
+fn pkce_error(err: PkceError) -> OAuthError {
+    match err {
+        PkceError::MissingVerifier => OAuthError::invalid_request("code_verifier is required"),
+        PkceError::UnexpectedVerifier => OAuthError::invalid_grant(
+            "code_verifier sent, but the authorization request had no code_challenge",
+        ),
+        PkceError::Failed => OAuthError::invalid_grant("PKCE verification failed"),
+    }
+}
+
 /// The user behind a delegated grant; disabled users get no more tokens.
 pub(super) async fn active_user(
     conn: &impl ConnectionTrait,
@@ -167,7 +179,7 @@ async fn authorization_code(
     let conn = &state.db;
     let code = required(params, "code")?;
     let redirect_uri = required(params, "redirect_uri")?;
-    let verifier = required(params, "code_verifier")?;
+    let verifier = params.get("code_verifier").map(String::as_str);
     let row = tokens::code::find(conn, tenant.id, code)
         .await?
         .ok_or_else(|| OAuthError::invalid_grant("unknown authorization code"))?;
@@ -190,9 +202,7 @@ async fn authorization_code(
         ));
     }
     // Before consuming: someone without the verifier can't burn the code.
-    if !pkce::verify_s256(verifier, &row.code_challenge) {
-        return Err(OAuthError::invalid_grant("PKCE verification failed"));
-    }
+    pkce::verify_code(&row.code_challenge, verifier, client.pkce_required).map_err(pkce_error)?;
     let user = active_user(conn, tenant.id, row.user_id).await?;
     let resource = load_app(conn, row.resource_application_id).await?;
     // The assignment may have gone since authorize.

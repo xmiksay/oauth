@@ -163,6 +163,7 @@ export function fakeApp(over: Partial<Application> = {}): Application {
     id_token_roles: 'none',
     assignment_required: false,
     device_code_enabled: false,
+    pkce_required: true,
     mfa_policy: 'inherit',
     backchannel_logout_uri: null,
     backchannel_logout_session_required: false,

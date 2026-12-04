@@ -40,6 +40,9 @@ pub struct Model {
     pub refresh_token_ttl_secs: i32,
     /// Opt-in to the device authorization grant (RFC 8628).
     pub device_code_enabled: bool,
+    /// Authorization requests must carry a PKCE S256 challenge; only a
+    /// confidential client may turn it off (DB CHECK).
+    pub pkce_required: bool,
     /// `required` forces MFA for sign-ins to this app (as client or resource).
     pub mfa_policy: AppMfaPolicy,
     /// OIDC Back-Channel Logout 1.0: where logout tokens are POSTed.

@@ -274,7 +274,7 @@ applications:                        # by client_id; built-in apps can't be decl
     access_token_format, signing_alg, groups_claim_format, id_token_groups,
     id_token_roles,
     assignment_required, access_token_ttl_secs, refresh_token_ttl_secs,
-    device_code_enabled, mfa_policy,
+    device_code_enabled, pkce_required, mfa_policy,
     backchannel_logout_uri,          # nullable: `null` clears it
     backchannel_logout_session_required  # optional, as in the API
     client_secret_env: OAUTH_APPLY_WEB_SECRET  # optional, confidential clients

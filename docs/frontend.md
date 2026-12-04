@@ -142,7 +142,8 @@ runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
   someone else supplied, the resource's scopes (when there is a resource) and Deny / Allow.
   The admin app's Authentication tab has "Allow the device code flow" (`device_code_enabled`,
   saved with the redirect URIs; disabled like the rest of that form for built-in apps and
-  without app write access).
+  without app write access). Confidential clients also get "Require PKCE" (`pkce_required`,
+  same form and rules; hidden for public clients, which can't turn it off).
 - **Logout** (`areas/logout`): the RP-initiated-logout confirmation page
   (`POST /oauth2/logout`) and the `?signed_out=1` view.
 - **My Account email & notifications**: the Profile page's `EmailSection` shows the

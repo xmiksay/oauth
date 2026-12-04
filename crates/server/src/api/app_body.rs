@@ -47,6 +47,7 @@ pub struct AppBody {
     pub access_token_ttl_secs: Option<i32>,
     pub refresh_token_ttl_secs: Option<i32>,
     pub device_code_enabled: Option<bool>,
+    pub pkce_required: Option<bool>,
     pub mfa_policy: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub backchannel_logout_uri: Option<Option<String>>,
@@ -60,6 +61,19 @@ pub(crate) fn parse<E: ActiveEnum<Value = String>>(
 ) -> AppResult<E> {
     E::try_from_value(&raw.to_owned())
         .map_err(|_| AppError::BadRequest(format!("{field} must be one of: {allowed}")))
+}
+
+/// Only a confidential client may skip PKCE: it still proves itself with its
+/// secret at the token endpoint, a public client has nothing else.
+/// `client_type` is fixed at creation, so this is the only place a public
+/// client could end up without PKCE (the DB CHECK backs it up).
+pub(crate) fn pkce_setting(client_type: ClientType, required: bool) -> AppResult<()> {
+    if !required && client_type == ClientType::Public {
+        return Err(AppError::BadRequest(
+            "pkce_required can only be false for confidential clients".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Validates the settable fields and applies those whose value differs from
@@ -175,6 +189,13 @@ pub(crate) fn apply(
             "device_code_enabled",
         );
     }
+    if let Some(required) = body.pkce_required {
+        pkce_setting(client_type, required)?;
+        mark(
+            set_changed(&mut row.pkce_required, required),
+            "pkce_required",
+        );
+    }
     // An app can only tighten the tenant's policy, so `optional` isn't one.
     if let Some(raw) = &body.mfa_policy {
         let policy: AppMfaPolicy = parse(raw, "mfa_policy", "inherit, required")?;
@@ -196,4 +217,20 @@ pub(crate) fn apply(
         );
     }
     Ok(fields)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_confidential_clients_may_skip_pkce() {
+        assert!(pkce_setting(ClientType::Confidential, false).is_ok());
+        assert!(pkce_setting(ClientType::Confidential, true).is_ok());
+        assert!(pkce_setting(ClientType::Public, true).is_ok());
+        assert!(matches!(
+            pkce_setting(ClientType::Public, false),
+            Err(AppError::BadRequest(_))
+        ));
+    }
 }

@@ -156,6 +156,10 @@ async fn credentials_of_privileged_apps_need_a_global_admin() {
     let device = json!({ "device_code_enabled": true });
     let (st, _) = call(&f.app, Method::PATCH, &svc_path, Some(&aa), Some(&device)).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
+    // So is skipping PKCE (a stolen code would be enough).
+    let pkce = json!({ "pkce_required": false });
+    let (st, _) = call(&f.app, Method::PATCH, &svc_path, Some(&aa), Some(&pkce)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
     let rename = json!({ "display_name": "Service" });
     let (st, _) = call(&f.app, Method::PATCH, &svc_path, Some(&aa), Some(&rename)).await;
     assert_eq!(st, StatusCode::OK, "non-credential fields stay editable");

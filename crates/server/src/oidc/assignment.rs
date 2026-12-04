@@ -92,6 +92,7 @@ mod tests {
             id_token_groups: entity::enums::IdTokenGroups::None,
             id_token_roles: entity::enums::IdTokenRoles::None,
             device_code_enabled: false,
+            pkce_required: true,
             mfa_policy: entity::enums::AppMfaPolicy::Inherit,
             assignment_required: required,
             backchannel_logout_uri: None,

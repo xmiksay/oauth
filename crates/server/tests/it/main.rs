@@ -94,6 +94,7 @@ mod passkeys_challenges;
 mod passkeys_invite;
 mod passkeys_login;
 mod passkeys_reauth;
+mod pkce_optional;
 mod provision_api_view;
 mod provision_apply;
 mod provision_effects;

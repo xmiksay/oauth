@@ -143,6 +143,9 @@ pub struct AppSpec {
     pub access_token_ttl_secs: Option<i32>,
     pub refresh_token_ttl_secs: Option<i32>,
     pub device_code_enabled: Option<bool>,
+    /// `false` (confidential clients only) accepts authorization requests
+    /// without PKCE.
+    pub pkce_required: Option<bool>,
     pub mfa_policy: Option<String>,
     /// Back-Channel Logout 1.0 endpoint; `null` clears it.
     #[serde(default, deserialize_with = "nullable")]
@@ -181,6 +184,7 @@ impl AppSpec {
             access_token_ttl_secs: self.access_token_ttl_secs,
             refresh_token_ttl_secs: self.refresh_token_ttl_secs,
             device_code_enabled: self.device_code_enabled,
+            pkce_required: self.pkce_required,
             mfa_policy: self.mfa_policy.clone(),
             backchannel_logout_uri: self.backchannel_logout_uri.clone(),
             backchannel_logout_session_required: self.backchannel_logout_session_required,
