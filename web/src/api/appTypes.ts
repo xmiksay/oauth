@@ -41,6 +41,8 @@ export interface Application {
   device_code_enabled: boolean
   /** Authorization requests must carry PKCE; `false` only for confidential clients. */
   pkce_required: boolean
+  /** Plain-http `localhost` redirect URIs allowed (loopback rules); public clients only. */
+  allow_localhost_redirect: boolean
   /** `required`: signing in to this app (as client or requested resource) needs MFA. */
   mfa_policy: AppMfaPolicy
   /** OIDC Back-Channel Logout: where signed logout tokens are POSTed. */
@@ -75,6 +77,7 @@ export type ApplicationPatch = Partial<
     | 'refresh_token_ttl_secs'
     | 'device_code_enabled'
     | 'pkce_required'
+    | 'allow_localhost_redirect'
     | 'mfa_policy'
     | 'backchannel_logout_uri'
     | 'backchannel_logout_session_required'

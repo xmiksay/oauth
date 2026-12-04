@@ -81,7 +81,7 @@ Additional rules:
   app role assignment of, or a consent grant on, the management API) can
   only have its secrets added / deleted, its `redirect_uris` /
   `post_logout_redirect_uris` / `web_origins` / `backchannel_logout_uri`
-  changed and `device_code_enabled` / `pkce_required` toggled by a GlobalAdmin — otherwise an
+  changed and `device_code_enabled` / `pkce_required` / `allow_localhost_redirect` toggled by a GlobalAdmin — otherwise an
   ApplicationAdmin could take over its `Directory.ReadWrite.All` (403).
 - **Per-app caps:** 50 secrets, 200 scopes, 200 app roles, 200 required
   permissions (409 beyond). Creates lock the parent app row before
@@ -165,6 +165,7 @@ Additional rules:
   "access_token_ttl_secs": 3600, "refresh_token_ttl_secs": 1209600,
   "device_code_enabled": false,             // RFC 8628 device code grant opt-in
   "pkce_required": true,                    // false (confidential only): requests without PKCE accepted
+  "allow_localhost_redirect": false,        // true (public only): http://localhost redirect URIs, loopback rules
   "mfa_policy": "inherit|required",         // required: sign-ins to it (client or resource) need MFA
   "backchannel_logout_uri": null,           // OIDC Back-Channel Logout endpoint (https)
   "backchannel_logout_session_required": false,

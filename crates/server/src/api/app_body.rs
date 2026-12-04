@@ -7,7 +7,7 @@ use entity::{
         IdTokenRoles, SigningAlg,
     },
 };
-use sea_orm::ActiveEnum;
+use sea_orm::{ActiveEnum, ActiveValue};
 use serde::{Deserialize, Deserializer};
 
 use super::{
@@ -17,6 +17,7 @@ use super::{
 use crate::{
     directory::display_name,
     error::{AppError, AppResult},
+    oidc::redirect,
 };
 
 /// `Some(None)` = explicit `null` (clear), `None` = absent (keep).
@@ -48,6 +49,7 @@ pub struct AppBody {
     pub refresh_token_ttl_secs: Option<i32>,
     pub device_code_enabled: Option<bool>,
     pub pkce_required: Option<bool>,
+    pub allow_localhost_redirect: Option<bool>,
     pub mfa_policy: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub backchannel_logout_uri: Option<Option<String>>,
@@ -76,6 +78,39 @@ pub(crate) fn pkce_setting(client_type: ClientType, required: bool) -> AppResult
     Ok(())
 }
 
+/// `http://localhost` redirect URIs are a native-app escape hatch (RFC 8252
+/// §8.3 prefers the loopback IP), so only public clients may opt in; a
+/// confidential client can register `127.0.0.1` (the DB CHECK backs it up).
+/// Turning it off is refused while (the resulting) redirect or post-logout
+/// URIs still use `http://localhost`.
+pub(crate) fn localhost_setting(
+    client_type: ClientType,
+    allow: bool,
+    uri_lists: [&[String]; 2],
+) -> AppResult<()> {
+    if allow && client_type != ClientType::Public {
+        return Err(AppError::BadRequest(
+            "allow_localhost_redirect can only be true for public clients".into(),
+        ));
+    }
+    if !allow
+        && let Some(uri) = uri_lists
+            .iter()
+            .flat_map(|uris| uris.iter())
+            .find(|uri| redirect::is_http_localhost(uri))
+    {
+        return Err(AppError::BadRequest(format!(
+            "allow_localhost_redirect can't be false while `{uri}` is registered; remove it first"
+        )));
+    }
+    Ok(())
+}
+
+/// The current value of a set or loaded column (`None` when not set).
+fn current<V: Into<sea_orm::Value> + Clone>(slot: &ActiveValue<V>) -> Option<V> {
+    slot.try_as_ref().cloned()
+}
+
 /// Validates the settable fields and applies those whose value differs from
 /// `row`; returns the changed names (unchanged values sent back are ignored,
 /// so built-in / privileged-app rules only see real changes).
@@ -87,6 +122,12 @@ pub(crate) fn apply(
     client_type: ClientType,
     allow_http_loopback: bool,
 ) -> AppResult<Vec<&'static str>> {
+    // URIs are checked against the resulting setting, so one request can
+    // enable it and add an `http://localhost` URI together.
+    let allow_localhost = body
+        .allow_localhost_redirect
+        .or_else(|| current(&row.allow_localhost_redirect))
+        .unwrap_or(false);
     let mut fields = Vec::new();
     let mut mark = |changed: bool, name: &'static str| {
         if changed {
@@ -98,14 +139,14 @@ pub(crate) fn apply(
         mark(set_changed(&mut row.display_name, name), "display_name");
     }
     if let Some(uris) = &body.redirect_uris {
-        validate::redirect_uris(uris, "redirect_uris")?;
+        validate::redirect_uris(uris, "redirect_uris", allow_localhost)?;
         mark(
             set_changed(&mut row.redirect_uris, uris.clone()),
             "redirect_uris",
         );
     }
     if let Some(uris) = &body.post_logout_redirect_uris {
-        validate::redirect_uris(uris, "post_logout_redirect_uris")?;
+        validate::redirect_uris(uris, "post_logout_redirect_uris", allow_localhost)?;
         mark(
             set_changed(&mut row.post_logout_redirect_uris, uris.clone()),
             "post_logout_redirect_uris",
@@ -196,6 +237,15 @@ pub(crate) fn apply(
             "pkce_required",
         );
     }
+    if let Some(allow) = body.allow_localhost_redirect {
+        let redirect_uris = current(&row.redirect_uris).unwrap_or_default();
+        let logout_uris = current(&row.post_logout_redirect_uris).unwrap_or_default();
+        localhost_setting(client_type, allow, [&redirect_uris, &logout_uris])?;
+        mark(
+            set_changed(&mut row.allow_localhost_redirect, allow),
+            "allow_localhost_redirect",
+        );
+    }
     // An app can only tighten the tenant's policy, so `optional` isn't one.
     if let Some(raw) = &body.mfa_policy {
         let policy: AppMfaPolicy = parse(raw, "mfa_policy", "inherit, required")?;
@@ -232,5 +282,25 @@ mod tests {
             pkce_setting(ClientType::Public, false),
             Err(AppError::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn localhost_redirects_only_for_public_clients_and_consistent_uris() {
+        let none: &[String] = &[];
+        let ip: &[String] = &["http://127.0.0.1/cb".to_owned()];
+        let local: &[String] = &["http://localhost:8085/cb".to_owned()];
+        assert!(localhost_setting(ClientType::Public, true, [local, local]).is_ok());
+        assert!(localhost_setting(ClientType::Public, false, [ip, none]).is_ok());
+        assert!(localhost_setting(ClientType::Confidential, false, [ip, none]).is_ok());
+        for (client_type, allow, lists) in [
+            (ClientType::Confidential, true, [none, none]),
+            (ClientType::Public, false, [local, none]),
+            (ClientType::Public, false, [ip, local]),
+        ] {
+            assert!(matches!(
+                localhost_setting(client_type, allow, lists),
+                Err(AppError::BadRequest(_))
+            ));
+        }
     }
 }

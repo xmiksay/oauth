@@ -78,7 +78,11 @@ async fn handle(env: &Env<'_>, query: &str) -> OAuthResult<Response> {
     let redirect_uri = params
         .get("redirect_uri")
         .ok_or_else(|| OAuthError::invalid_request("redirect_uri is required"))?;
-    if !redirect::matches_registered(&client.redirect_uris, redirect_uri) {
+    if !redirect::matches_registered(
+        &client.redirect_uris,
+        redirect_uri,
+        client.allow_localhost_redirect,
+    ) {
         return Err(OAuthError::invalid_request(
             "redirect_uri is not registered for this client",
         ));

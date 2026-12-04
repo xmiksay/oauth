@@ -164,6 +164,7 @@ export function fakeApp(over: Partial<Application> = {}): Application {
     assignment_required: false,
     device_code_enabled: false,
     pkce_required: true,
+    allow_localhost_redirect: false,
     mfa_policy: 'inherit',
     backchannel_logout_uri: null,
     backchannel_logout_session_required: false,

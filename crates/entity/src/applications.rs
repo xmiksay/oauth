@@ -43,6 +43,9 @@ pub struct Model {
     /// Authorization requests must carry a PKCE S256 challenge; only a
     /// confidential client may turn it off (DB CHECK).
     pub pkce_required: bool,
+    /// Plain-http `localhost` redirect URIs allowed, with the loopback rules
+    /// of `127.0.0.1` (RFC 8252 §7.3); only public clients (DB CHECK).
+    pub allow_localhost_redirect: bool,
     /// `required` forces MFA for sign-ins to this app (as client or resource).
     pub mfa_policy: AppMfaPolicy,
     /// OIDC Back-Channel Logout 1.0: where logout tokens are POSTed.

@@ -15,17 +15,22 @@ use entity::{applications, enums::ClientType};
 use sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr};
 use uuid::Uuid;
 
+use crate::oidc::redirect;
 pub use http::{for_client, preflight_get, preflight_get_post, preflight_post, tenant_wide};
 
 const MAX_ORIGIN_LEN: usize = 512;
-const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "[::1]"];
-
 /// A web origin as a browser serializes it in `Origin`: `https://host[:port]`
 /// or `http://127.0.0.1[:port]` / `http://[::1][:port]` (the loopback rule
 /// of redirect URIs). Lowercase, no default port, no path, query, fragment,
 /// userinfo or wildcard; https hosts are DNS names or IPv4 literals
 /// (internationalized names in punycode).
 pub fn validate_origin(origin: &str) -> Result<(), String> {
+    check_origin(origin, false)
+}
+
+/// [`validate_origin`], plus `http://localhost[:port]` with
+/// `allow_localhost` (origins of an opted-in app's redirect URIs).
+fn check_origin(origin: &str, allow_localhost: bool) -> Result<(), String> {
     let invalid = || {
         format!(
             "`{}` is not a valid web origin: use scheme://host[:port] with a lowercase \
@@ -53,7 +58,7 @@ pub fn validate_origin(origin: &str) -> Result<(), String> {
             && p.parse::<u16>().is_ok_and(|n| n != default_port)
     });
     let host_ok = match scheme {
-        "http" => LOOPBACK_HOSTS.contains(&host),
+        "http" => redirect::loopback_hosts(allow_localhost).contains(&host),
         _ => dns_host(host),
     };
     if port_ok && host_ok {
@@ -80,8 +85,9 @@ fn dns_host(host: &str) -> bool {
 /// The origin a browser reports for pages under a (validated) redirect URI,
 /// or `None` when it has none we would accept (custom schemes, IPv6 https
 /// hosts, …). The host is lowercased and a default port dropped, as a
-/// browser serializes it.
-pub fn origin_of(redirect_uri: &str) -> Option<String> {
+/// browser serializes it. `http://localhost` counts with `allow_localhost`
+/// (the app's `allow_localhost_redirect`), like the loopback IPs always do.
+pub fn origin_of(redirect_uri: &str, allow_localhost: bool) -> Option<String> {
     let (scheme, rest) = redirect_uri.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
     let default = match scheme {
@@ -91,7 +97,9 @@ pub fn origin_of(redirect_uri: &str) -> Option<String> {
     };
     let authority = authority.strip_suffix(default).unwrap_or(&authority);
     let origin = format!("{scheme}://{authority}");
-    validate_origin(&origin).is_ok().then_some(origin)
+    check_origin(&origin, allow_localhost)
+        .is_ok()
+        .then_some(origin)
 }
 
 /// The app's effective allowed origins: explicit first, then (public
@@ -99,7 +107,12 @@ pub fn origin_of(redirect_uri: &str) -> Option<String> {
 pub fn effective_origins(app: &applications::Model) -> Vec<String> {
     let mut out = app.web_origins.clone();
     if app.client_type == ClientType::Public {
-        for origin in app.redirect_uris.iter().filter_map(|uri| origin_of(uri)) {
+        let localhost = app.allow_localhost_redirect;
+        for origin in app
+            .redirect_uris
+            .iter()
+            .filter_map(|uri| origin_of(uri, localhost))
+        {
             if !out.contains(&origin) {
                 out.push(origin);
             }
@@ -118,7 +131,8 @@ pub async fn tenant_allows(
     tenant_id: Uuid,
     origin: &str,
 ) -> anyhow::Result<bool> {
-    if validate_origin(origin).is_err() {
+    // Shape check only: whether `localhost` is allowed is per app (`allows`).
+    if check_origin(origin, true).is_err() {
         return Ok(false);
     }
     // Unauthenticated callers choose `origin`, so let SQL return only rows
@@ -215,8 +229,31 @@ mod tests {
             ("https://[2001:db8::1]/cb", None),
         ];
         for (uri, want) in cases {
-            assert_eq!(origin_of(uri).as_deref(), want, "{uri}");
+            assert_eq!(origin_of(uri, false).as_deref(), want, "{uri}");
         }
+        let local = "http://localhost:8250/cb";
+        assert_eq!(origin_of(local, false), None);
+        assert_eq!(
+            origin_of(local, true).as_deref(),
+            Some("http://localhost:8250")
+        );
+        assert_eq!(
+            origin_of("http://localhost/cb", true).as_deref(),
+            Some("http://localhost")
+        );
+        // Explicit web origins keep the IP-only rule.
+        assert!(validate_origin("http://localhost:8250").is_err());
+    }
+
+    #[test]
+    fn localhost_redirect_origins_only_for_opted_in_apps() {
+        let mut public = app(ClientType::Public, &[]);
+        public.redirect_uris = vec!["http://localhost:8250/cb".into()];
+        assert!(effective_origins(&public).is_empty());
+        public.allow_localhost_redirect = true;
+        assert_eq!(effective_origins(&public), ["http://localhost:8250"]);
+        assert!(allows(&public, "http://localhost:8250"));
+        assert!(!allows(&public, "http://localhost:9000"));
     }
 
     fn app(client_type: ClientType, explicit: &[&str]) -> applications::Model {
@@ -245,6 +282,7 @@ mod tests {
             refresh_token_ttl_secs: 3600,
             device_code_enabled: false,
             pkce_required: true,
+            allow_localhost_redirect: false,
             mfa_policy: entity::enums::AppMfaPolicy::Inherit,
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,

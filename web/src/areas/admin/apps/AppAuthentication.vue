@@ -19,6 +19,7 @@ const derivedOrigins = computed(() =>
 const deviceCode = ref(false)
 const pkceRequired = ref(true)
 const isConfidential = computed(() => app.value?.client_type === 'confidential')
+const allowLocalhost = ref(false)
 const backchannelUri = ref('')
 const backchannelSid = ref(false)
 const hasBackchannel = computed(() => backchannelUri.value.trim() !== '')
@@ -31,6 +32,7 @@ watchEffect(() => {
   origins.value = (app.value?.web_origins ?? []).join('\n')
   deviceCode.value = app.value?.device_code_enabled ?? false
   pkceRequired.value = app.value?.pkce_required ?? true
+  allowLocalhost.value = app.value?.allow_localhost_redirect ?? false
   backchannelUri.value = app.value?.backchannel_logout_uri ?? ''
   backchannelSid.value = app.value?.backchannel_logout_session_required ?? false
 })
@@ -44,6 +46,7 @@ async function save() {
       web_origins: parseLines(origins.value),
       device_code_enabled: deviceCode.value,
       pkce_required: pkceRequired.value,
+      allow_localhost_redirect: allowLocalhost.value,
       backchannel_logout_uri: backchannelUri.value.trim() || null,
       // Meaningless without a URI: clearing the URI clears the flag.
       backchannel_logout_session_required: hasBackchannel.value && backchannelSid.value,
@@ -78,10 +81,30 @@ async function save() {
         class="hint"
       >
         One per line, up to 32. Absolute https:// URIs, or http://127.0.0.1 / http://[::1]
-        (registered without a port; any port matches). No fragments; http://localhost is not
-        allowed.
+        (registered without a port; any port matches). No fragments; http://localhost only with
+        the setting below (public clients).
       </p>
     </div>
+    <label
+      v-if="!isConfidential"
+      class="flex items-start gap-2 text-sm"
+    >
+      <input
+        id="aa-localhost"
+        v-model="allowLocalhost"
+        type="checkbox"
+        class="mt-1"
+        :disabled="!canEditConfig"
+      >
+      <span>
+        <span class="font-medium">Allow http://localhost redirect URIs</span>
+        <span class="muted block">For command-line tools with a hard-coded localhost callback:
+          http://localhost URIs then follow the 127.0.0.1 rules (registered without a port, any
+          port matches). localhost isn't guaranteed to resolve to the loopback interface (RFC 8252
+          §8.3), so prefer http://127.0.0.1 whenever the app can use it. Turning it off also needs
+          the localhost URIs removed.</span>
+      </span>
+    </label>
     <div>
       <label
         class="label"

@@ -128,7 +128,7 @@ migration transaction). Deleting a tenant cascades to everything it owns.
 | `user_totp` · `user_recovery_codes` | sealed TOTP secret + `confirmed_at`; SHA-256 code hashes + `used_at` |
 | `groups` · `group_members` | static groups; members are users; `display_name` unique per tenant case-insensitively (index on `(tenant_id, lower(display_name))`); a membership is `manual` (an admin added it) and/or kept by an IdP's group mappings (`idp_id`) — [federation.md](federation.md#group-mappings) |
 | `directory_role_assignments` | (user, role) unique; role GlobalAdmin\|ApplicationAdmin\|UserAdmin |
-| `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `pkce_required` (`false` only for confidential clients, DB CHECK), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
+| `applications` | `client_id` unique per tenant, `client_type` confidential\|public, `builtin`, `redirect_uris[]`, `post_logout_redirect_uris[]`, `web_origins[]` (explicit CORS origins, ≤ 32), `identifier_uri` (unique per tenant), `access_token_format` jwt\|opaque, `signing_alg` RS256\|ES256, `groups_claim_format` id\|name, `id_token_groups` none\|all\|assigned, `id_token_roles` none\|assigned, `assignment_required`, access TTL 300–86400 s, refresh TTL, `device_code_enabled` (RFC 8628 opt-in), `pkce_required` (`false` only for confidential clients, DB CHECK), `allow_localhost_redirect` (`true` only for public clients, DB CHECK), `mfa_policy` inherit\|required, `backchannel_logout_uri` (https; [backchannel_logout.md](backchannel_logout.md)), `backchannel_logout_session_required` |
 | `client_secrets` | SHA-256 hash, display `hint`, optional `expires_at` (`NULL` only where the tenant's `allow_non_expiring_secrets` allowed it at creation), `expiry_notified_at` (expiry warning queued); generated or caller-supplied value; many per app for rotation; `managed` = registered or adopted by `oauth apply` (`client_secret_env`) |
 | `app_scopes` · `app_roles` | delegated scopes (`admin_consent_required`) and app roles (`allowed_member_types` ⊆ {user, application}); `value` unique per app |
 | `app_required_permissions` | client app → resource app, exactly one of `scope_id` / `app_role_id` (FK’d through the resource app) |
@@ -169,7 +169,10 @@ FKs: sessions and codes are swept while the tokens they produced live on.
   `request_uri` → `request_not_supported`.
 - `redirect_uri` is required and must equal a registered URI exactly, except
   RFC 8252 loopback: a URI registered as `http://127.0.0.1/…` or
-  `http://[::1]/…` (no port) matches any port. Until `client_id` and
+  `http://[::1]/…` (no port) matches any port — and `http://localhost/…`
+  likewise for a public client with `allow_localhost_redirect`
+  (`oidc::redirect::loopback_hosts`, the one source of the rule for
+  registration, matching and CORS). Until `client_id` and
   `redirect_uri` are validated, errors are 400 JSON, never redirects; after
   that, errors redirect with `error`, `error_description`, `state` and `iss`
   (RFC 9207, also on success).

@@ -137,4 +137,28 @@ describe('AppAuthentication', () => {
     const builtin = await mountForm(fakeApp({ builtin: true }), ['GlobalAdmin'])
     expect(builtin.find('#aa-pkce').attributes('disabled')).toBeDefined()
   })
+
+  it('lets a public client allow localhost and add such a URI in one save', async () => {
+    const w = await mountForm(fakeApp({ client_type: 'public' }))
+    const box = w.find('#aa-localhost')
+    expect((box.element as HTMLInputElement).checked).toBe(false)
+    expect(w.text()).toContain('RFC 8252')
+
+    applications.update.mockResolvedValue(
+      fakeApp({ client_type: 'public', allow_localhost_redirect: true }),
+    )
+    await box.setValue(true)
+    await w.find('#aa-redirects').setValue('http://localhost/cb')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(applications.update).toHaveBeenCalledWith('a1', {
+      redirect_uris: ['http://localhost/cb'],
+      allow_localhost_redirect: true,
+    })
+  })
+
+  it('hides the localhost toggle for confidential clients', async () => {
+    const w = await mountForm(fakeApp())
+    expect(w.find('#aa-localhost').exists()).toBe(false)
+  })
 })

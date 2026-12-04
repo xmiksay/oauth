@@ -43,6 +43,7 @@ mod m20261122_000022_provisioning;
 mod m20261203_000023_id_token_roles;
 mod m20261204_000024_managed_client_secrets;
 mod m20261204_000025_pkce_required;
+mod m20261204_000026_localhost_redirect;
 
 pub struct Migrator;
 
@@ -75,6 +76,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261203_000023_id_token_roles::Migration),
             Box::new(m20261204_000024_managed_client_secrets::Migration),
             Box::new(m20261204_000025_pkce_required::Migration),
+            Box::new(m20261204_000026_localhost_redirect::Migration),
         ]
     }
 }

@@ -64,6 +64,7 @@ pub fn view(a: &applications::Model) -> Value {
         "refresh_token_ttl_secs": a.refresh_token_ttl_secs,
         "device_code_enabled": a.device_code_enabled,
         "pkce_required": a.pkce_required,
+        "allow_localhost_redirect": a.allow_localhost_redirect,
         "mfa_policy": a.mfa_policy.to_value(),
         "backchannel_logout_uri": a.backchannel_logout_uri,
         "backchannel_logout_session_required": a.backchannel_logout_session_required,
@@ -151,6 +152,7 @@ pub(crate) fn new_row(
         id_token_groups: Set(IdTokenGroups::None),
         id_token_roles: Set(IdTokenRoles::None),
         pkce_required: Set(true),
+        allow_localhost_redirect: Set(false),
         ..Default::default()
     };
     if client_type == ClientType::Public {
@@ -246,6 +248,7 @@ pub async fn update(
                 | "web_origins"
                 | "device_code_enabled"
                 | "pkce_required"
+                | "allow_localhost_redirect"
                 | "backchannel_logout_uri"
         )
     }) {

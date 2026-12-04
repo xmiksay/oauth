@@ -54,6 +54,8 @@ mod health;
 mod id_token_groups;
 mod id_token_roles;
 mod jobs;
+mod localhost_redirect;
+mod localhost_redirect_apply;
 mod management_app_children;
 mod management_app_rules;
 mod management_apps;

@@ -18,7 +18,13 @@ CSRF-checked by `Origin`; `GET` is a navigation).
   `http://127.0.0.1|[::1][:port]`, lowercase, no default port, no path,
   trailing slash, query, fragment, userinfo or wildcard (`cors::validate_origin`,
   enforced on `web_origins` input). Matching is an exact string compare, so a
-  loopback redirect registered without a port yields the portless origin only.
+  loopback redirect registered without a port yields the portless origin only
+  (its any-port match at `/oauth2/authorize` doesn't extend to CORS).
+- **`http://localhost`:** a public client with `allow_localhost_redirect`
+  gets its `http://localhost[:port]` redirect URIs' origins exactly as the
+  loopback IPs' (registered port, or the portless origin), and only while the
+  setting is on. Explicit `web_origins` keep the IP-only rule
+  (`http://localhost` there is 400).
 - **Who may read what:** discovery, JWKS, userinfo → any origin some app of
   the tenant allows. Token / revoke → only an origin the client named in the
   request allows (Basic user name, else the form's `client_id`), whether or

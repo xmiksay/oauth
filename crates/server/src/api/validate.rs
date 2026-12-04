@@ -7,7 +7,10 @@ use crate::{
     directory::reject_control_chars,
     error::{AppError, AppResult},
     federation::urls,
-    oidc::scope::{DEFAULT, OIDC_SCOPES},
+    oidc::{
+        redirect,
+        scope::{DEFAULT, OIDC_SCOPES},
+    },
 };
 
 const MAX_URI_LEN: usize = 2048;
@@ -37,9 +40,10 @@ pub fn client_id(id: &str) -> AppResult<()> {
 }
 
 /// Redirect / post-logout URI: absolute `https://` with a host, or plain
-/// `http://` to an IP loopback (`127.0.0.1`, `[::1]`; RFC 8252 §7.3 — not
-/// `localhost`, which may resolve off-host). No fragment, no userinfo.
-pub fn redirect_uri(uri: &str) -> Result<(), String> {
+/// `http://` to a loopback host ([`redirect::loopback_hosts`]: `127.0.0.1`,
+/// `[::1]`; RFC 8252 §7.3 — `localhost`, which may resolve off-host, only
+/// with `allow_localhost`). No fragment, no userinfo.
+pub fn redirect_uri(uri: &str, allow_localhost: bool) -> Result<(), String> {
     if uri.len() > MAX_URI_LEN || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(format!(
             "`{}` is not a valid redirect URI",
@@ -52,15 +56,10 @@ pub fn redirect_uri(uri: &str) -> Result<(), String> {
     let rest = if let Some(rest) = uri.strip_prefix("https://") {
         rest
     } else if let Some(rest) = uri.strip_prefix("http://") {
-        // The loopback literal must end the host: `[::1].evil.example` and
-        // `127.0.0.1.evil.example` are other hosts.
-        let is_loopback = ["127.0.0.1", "[::1]"].iter().any(|host| {
-            rest.strip_prefix(host)
-                .is_some_and(|tail| tail.is_empty() || tail.starts_with([':', '/', '?']))
-        });
-        if !is_loopback {
+        if redirect::loopback_host(rest, allow_localhost).is_none() {
             return Err(format!(
-                "redirect URI `{uri}` must use https (plain http only for 127.0.0.1 / [::1])"
+                "redirect URI `{uri}` must use https (plain http only for 127.0.0.1 / [::1], \
+                 or localhost with allow_localhost_redirect)"
             ));
         }
         rest
@@ -84,14 +83,14 @@ pub fn redirect_uri(uri: &str) -> Result<(), String> {
 }
 
 /// A list of redirect URIs: each valid, no duplicates, bounded.
-pub fn redirect_uris(uris: &[String], what: &str) -> AppResult<()> {
+pub fn redirect_uris(uris: &[String], what: &str, allow_localhost: bool) -> AppResult<()> {
     if uris.len() > MAX_REDIRECT_URIS {
         return Err(bad(format!(
             "at most {MAX_REDIRECT_URIS} {what} are allowed"
         )));
     }
     for (i, uri) in uris.iter().enumerate() {
-        redirect_uri(uri).map_err(bad)?;
+        redirect_uri(uri, allow_localhost).map_err(bad)?;
         if uris.iter().skip(i + 1).any(|other| other == uri) {
             return Err(bad(format!("duplicate {what} entry `{uri}`")));
         }
@@ -249,7 +248,8 @@ mod tests {
             "http://[::1]/cb",
             "http://[::1]:53124",
         ] {
-            assert!(redirect_uri(ok).is_ok(), "{ok}");
+            assert!(redirect_uri(ok, false).is_ok(), "{ok}");
+            assert!(redirect_uri(ok, true).is_ok(), "{ok}");
         }
         for bad in [
             "",
@@ -274,19 +274,52 @@ mod tests {
             "javascript:alert(1)",
             "com.example.app:/cb",
         ] {
-            assert!(redirect_uri(bad).is_err(), "{bad}");
+            assert!(redirect_uri(bad, false).is_err(), "{bad}");
         }
+        let err = redirect_uri("http://localhost:8250/cb", false).unwrap_err();
+        assert!(err.contains("allow_localhost_redirect"), "{err}");
+    }
+
+    #[test]
+    fn http_localhost_only_when_allowed() {
+        for ok in [
+            "http://localhost/cb",
+            "http://localhost:8250/oidc/callback",
+            "http://localhost:8000",
+            "http://localhost?x=1",
+        ] {
+            assert!(redirect_uri(ok, true).is_ok(), "{ok}");
+            assert!(redirect_uri(ok, false).is_err(), "{ok}");
+        }
+        for bad in [
+            "http://localhost./cb",
+            "http://sub.localhost/cb",
+            "http://localhost.evil.example/cb",
+            "http://LOCALHOST/cb",
+            "http://localhost@evil/cb",
+            "http://localhost:80@evil/cb",
+            "http://localhost:99999/cb",
+            "http://localhost:/cb",
+            "http://localhost/cb#f",
+        ] {
+            assert!(redirect_uri(bad, true).is_err(), "{bad}");
+        }
+        // https://localhost is an ordinary https URI either way.
+        assert!(redirect_uri("https://localhost:8443/cb", false).is_ok());
     }
 
     #[test]
     fn redirect_uri_lists_reject_duplicates_and_bloat() {
         let a = "https://a.example/cb".to_owned();
-        assert!(redirect_uris(std::slice::from_ref(&a), "redirect_uris").is_ok());
-        assert!(redirect_uris(&[a.clone(), a.clone()], "redirect_uris").is_err());
+        assert!(redirect_uris(std::slice::from_ref(&a), "redirect_uris", false).is_ok());
+        assert!(redirect_uris(&[a.clone(), a.clone()], "redirect_uris", false).is_err());
         let many: Vec<String> = (0..=MAX_REDIRECT_URIS)
             .map(|i| format!("https://a.example/{i}"))
             .collect();
-        assert!(redirect_uris(&many, "redirect_uris").is_err());
+        assert!(redirect_uris(&many, "redirect_uris", false).is_err());
+        let local = ["http://localhost/cb".to_owned()];
+        assert!(redirect_uris(&local, "redirect_uris", true).is_ok());
+        assert!(redirect_uris(&local, "redirect_uris", false).is_err());
     }
 
     #[test]

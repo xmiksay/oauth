@@ -93,6 +93,7 @@ mod tests {
             id_token_roles: entity::enums::IdTokenRoles::None,
             device_code_enabled: false,
             pkce_required: true,
+            allow_localhost_redirect: false,
             mfa_policy: entity::enums::AppMfaPolicy::Inherit,
             assignment_required: required,
             backchannel_logout_uri: None,

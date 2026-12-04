@@ -7,7 +7,7 @@ GlobalAdmin, ApplicationAdmin, `ReadWrite.All`.
 | Method & path | Body | Response |
 |---|---|---|
 | `GET applications` *paged* `?search=` (name, client_id) | – | `Application`s |
-| `POST applications` | `{ display_name, client_id?, client_type? (confidential), redirect_uris?, post_logout_redirect_uris?, web_origins?, identifier_uri?, access_token_format?, signing_alg?, groups_claim_format?, id_token_groups? (none), id_token_roles? (none), assignment_required? (false), access_token_ttl_secs?, refresh_token_ttl_secs?, device_code_enabled? (false), pkce_required? (true), mfa_policy? (inherit), backchannel_logout_uri? (null), backchannel_logout_session_required? (false) }` | 201 `Application` |
+| `POST applications` | `{ display_name, client_id?, client_type? (confidential), redirect_uris?, post_logout_redirect_uris?, web_origins?, identifier_uri?, access_token_format?, signing_alg?, groups_claim_format?, id_token_groups? (none), id_token_roles? (none), assignment_required? (false), access_token_ttl_secs?, refresh_token_ttl_secs?, device_code_enabled? (false), pkce_required? (true), allow_localhost_redirect? (false), mfa_policy? (inherit), backchannel_logout_uri? (null), backchannel_logout_session_required? (false) }` | 201 `Application` |
 | `GET applications/{id}` | – | `Application` |
 | `PATCH applications/{id}` | same fields except `client_id`, `client_type` (immutable → 400); `identifier_uri: null` clears it | `Application` |
 | `DELETE applications/{id}` | – | 204 (everything of the app cascades) |
@@ -20,7 +20,8 @@ Validation:
   duplicates): absolute `https://` URI with a host (lowercase scheme), or
   `http://127.0.0.1…` / `http://[::1]…` (loopback; registered without a
   port, any port matches). No fragment, no userinfo, no whitespace,
-  ≤ 2048 characters. `http://localhost` is rejected (may resolve off-host).
+  ≤ 2048 characters. `http://localhost…` only with `allow_localhost_redirect`
+  (it may resolve off-host, RFC 8252 §8.3); without it, 400.
 - `web_origins` (≤ 32, no duplicates): browser origins allowed to read the
   protocol endpoints cross-origin (CORS, [cors.md](../cors.md)),
   exactly as a browser serializes them: `https://host[:port]` (lowercase DNS
@@ -80,6 +81,21 @@ Validation:
   always, and a code issued without one refuses any `code_verifier`
   (`invalid_grant`). A credential change (see privileged apps in
   [management.md](management.md)); not settable on built-in apps (403).
+- `allow_localhost_redirect` (boolean, default `false`): `true` accepts
+  `http://localhost[:port]/…` redirect and post-logout URIs, for native
+  apps / CLIs with a hard-coded `localhost` callback (`argocd login --sso`,
+  kubelogin, …). They follow exactly the `127.0.0.1` rules: registered
+  without a port, any port matches at the authorization request (RFC 8252
+  §7.3); path and query must match; only the exact host `localhost`
+  (lowercase; not `*.localhost` or `localhost.`). RFC 8252 §8.3 prefers
+  the loopback IP (`localhost` may resolve off-host), so register
+  `http://127.0.0.1` whenever the app can use it. Only for public clients
+  (`true` on a confidential client is 400; DB CHECK); PKCE stays required.
+  URIs are checked against the resulting value, so one request may enable
+  it and add a `localhost` URI; `false` while (the resulting) redirect or
+  post-logout URIs still use `http://localhost` is 400. Its redirect URIs'
+  origins count for CORS like the loopback IPs' ([cors.md](../cors.md)).
+  A credential change; not settable on built-in apps (403).
 - `mfa_policy` `inherit|required` (default `inherit`; a GlobalAdmin may set
   it on built-in apps too): `required` makes every sign-in to the app — as
   the client, or when its scopes are requested as the resource — multi-factor
