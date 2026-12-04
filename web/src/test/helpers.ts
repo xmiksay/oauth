@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { Application, IdentityProviderDetail, Me, Passkey } from '@/api/types'
+import type { Application, Group, IdentityProviderDetail, Me, Passkey } from '@/api/types'
 
 export interface Call {
   url: string
@@ -137,6 +137,19 @@ export function fakeIdp(over: Partial<IdentityProviderDetail> = {}): IdentityPro
     updated_at: '2026-10-01T10:00:00Z',
     users_only_via: 0,
     linked_users: 0,
+    ...over,
+  }
+}
+
+/** An unmanaged group without a description. */
+export function fakeGroup(over: Partial<Group> = {}): Group {
+  return {
+    id: 'g1',
+    display_name: 'Ops',
+    description: null,
+    managed: false,
+    created_at: '',
+    updated_at: '',
     ...over,
   }
 }

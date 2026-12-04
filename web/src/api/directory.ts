@@ -12,6 +12,7 @@ import type {
   Paged,
   Passkey,
   Session,
+  TransitiveMember,
   User,
 } from './types'
 
@@ -71,6 +72,19 @@ export const groups = {
   addMember: (id: string, userId: string) =>
     t.post<void>(p`groups/${id}/members`, { user_id: userId }),
   removeMember: (id: string, userId: string) => t.del(p`groups/${id}/members/${userId}`),
+  /** Groups that are direct members of the group. */
+  memberGroups: (id: string, q: PageQuery = {}) =>
+    t.get<Paged<Group>>(`${p`groups/${id}/member-groups`}${query({ ...q })}`),
+  addMemberGroup: (id: string, groupId: string) =>
+    t.post<void>(p`groups/${id}/member-groups`, { group_id: groupId }),
+  removeMemberGroup: (id: string, groupId: string) =>
+    t.del(p`groups/${id}/member-groups/${groupId}`),
+  /** Groups the group is a direct member of. */
+  memberOf: (id: string, q: PageQuery = {}) =>
+    t.get<Paged<Group>>(`${p`groups/${id}/member-of`}${query({ ...q })}`),
+  /** Every user in the group directly or through member groups, with the path. */
+  transitiveMembers: (id: string, q: PageQuery = {}) =>
+    t.get<Paged<TransitiveMember>>(`${p`groups/${id}/transitive-members`}${query({ ...q })}`),
 }
 
 export const directoryRoles = {

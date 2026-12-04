@@ -3,8 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
-import type { Group } from '@/api/types'
-import { fakeMe } from '@/test/helpers'
+import { fakeGroup, fakeMe } from '@/test/helpers'
 
 const groups = {
   get: vi.fn(),
@@ -13,21 +12,21 @@ const groups = {
   addMember: vi.fn(),
   removeMember: vi.fn(),
   remove: vi.fn(),
+  memberGroups: vi.fn(),
+  addMemberGroup: vi.fn(),
+  removeMemberGroup: vi.fn(),
+  memberOf: vi.fn(),
+  transitiveMembers: vi.fn(),
 }
 vi.mock('@/api/directory', () => ({ groups, users: { list: vi.fn() } }))
 vi.mock('@/api/applications', () => ({ applications: { list: vi.fn() } }))
 
 const { default: GroupDetail } = await import('./GroupDetail.vue')
+const { default: PrincipalPicker } = await import('@/components/PrincipalPicker.vue')
 const { useAuthStore } = await import('@/stores/auth')
 
-const group: Group = {
-  id: 'g1',
-  display_name: 'Ops',
-  description: null,
-  managed: false,
-  created_at: '',
-  updated_at: '',
-}
+const group = fakeGroup()
+const empty = { items: [], next_cursor: null }
 
 async function mountDetail() {
   const pinia = createPinia()
@@ -51,7 +50,10 @@ async function mountDetail() {
 beforeEach(() => {
   Object.values(groups).forEach((f) => f.mockReset())
   groups.get.mockResolvedValue(group)
-  groups.members.mockResolvedValue({ items: [], next_cursor: null })
+  groups.members.mockResolvedValue(empty)
+  groups.memberGroups.mockResolvedValue(empty)
+  groups.memberOf.mockResolvedValue(empty)
+  groups.transitiveMembers.mockResolvedValue(empty)
 })
 
 const member = {
@@ -95,6 +97,18 @@ describe('GroupDetail', () => {
     expect(note.text()).toContain('Managed by oauth apply')
     expect(note.text()).toContain('declared members')
     expect(note.text()).toContain('beyond letter case')
+  })
+
+  it('refreshes the effective members when a member is added', async () => {
+    groups.addMember.mockResolvedValue(undefined)
+    const w = await mountDetail()
+    expect(w.text()).toContain('Effective members')
+    expect(groups.transitiveMembers).toHaveBeenCalledTimes(1)
+    const picker = w.findAllComponents(PrincipalPicker).find((c) => c.props('kind') === 'user')
+    picker?.vm.$emit('select', { id: 'u9', label: 'Kim', detail: '' })
+    await flushPromises()
+    expect(groups.addMember).toHaveBeenCalledWith('g1', 'u9')
+    expect(groups.transitiveMembers).toHaveBeenCalledTimes(2)
   })
 
   it('shows a taken name (409) in the properties form', async () => {

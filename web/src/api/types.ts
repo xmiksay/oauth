@@ -70,6 +70,18 @@ export interface GroupMember extends User {
   idp_id: string | null
 }
 
+/** A group in a `TransitiveMember`'s path. */
+export interface GroupRef {
+  id: string
+  display_name: string
+}
+
+/** An item of `GET groups/{id}/transitive-members`. */
+export interface TransitiveMember extends User {
+  /** The shortest chain of groups from the listed group down to the user's direct group. */
+  path: GroupRef[]
+}
+
 export interface UserDetail extends User {
   directory_roles: DirectoryRole[]
   /** `passkeys`: how many passkeys the user has registered. */

@@ -216,12 +216,20 @@ runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
   row or the panel's "Close" changes it — no reload (search, page, failed load, a stale response)
   unmounts the panel or a password it shows. After a reset the panel reloads its own user; the
   list refreshes only once the password dialog is closed (`ResetPasswordButton` `done`). The page renders nothing but a note for anyone else.
+- **Group detail** (admin `areas/admin/groups/GroupDetail`): properties, direct user members
+  (add through `PrincipalPicker`, remove; group-mapping badges), then `GroupNesting` — member
+  groups (`groups/{id}/member-groups`: add through a group `PrincipalPicker`, remove after
+  confirming; a refused cycle / depth shows its 400 message) next to "Member of"
+  (`groups/{id}/member-of`) — and `TransitiveMembers` ("Effective members",
+  `groups/{id}/transitive-members`: every user directly or through member groups, with the
+  groups it comes through, "direct" or "via A → B"). Writes are hidden without
+  `canWriteUsers`; any member or member-group change reloads the effective members.
 - **Managed by apply**: apps, groups, users and identity providers (list + detail) with
   `managed` (created or adopted by `oauth apply`, [provisioning.md](provisioning.md)) carry a
   `ManagedBadge` in lists / user badges, on the identity provider detail page and on the client
   secret apply registered (`AppSecrets`); the app and group detail
   pages show a notice instead (`ManagedNote`; app: the next apply overwrites declared settings; group: it
-  restores the declared description and members, and a group renamed beyond letter case is deleted and
+  restores the declared description, members and member groups, and a group renamed beyond letter case is deleted and
   re-created).
   Editing stays allowed (the server doesn't lock managed objects).
 - **Identity providers** (admin `areas/admin/federation`, nav "Identity providers"): list

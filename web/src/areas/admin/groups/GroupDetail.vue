@@ -13,6 +13,8 @@ import ConfirmButton from '@/components/ConfirmButton.vue'
 import ListShell from '@/components/ListShell.vue'
 import ManagedNote from '@/components/ManagedNote.vue'
 import PrincipalPicker, { type Picked } from '@/components/PrincipalPicker.vue'
+import GroupNesting from './GroupNesting.vue'
+import TransitiveMembers from './TransitiveMembers.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,6 +29,12 @@ const saver = useAction()
 // Its own action so a rename error (e.g. the name is taken) shows in the form, not under Members.
 const propSaver = useAction()
 const members = usePagedList<GroupMember>((q) => groups.members(id, q))
+const effective = ref<InstanceType<typeof TransitiveMembers> | null>(null)
+
+async function membersChanged() {
+  await members.reload()
+  await effective.value?.reload()
+}
 
 async function load() {
   const g = await loader.run(() => groups.get(id))
@@ -44,7 +52,7 @@ async function save() {
 }
 
 async function addMember(p: Picked) {
-  if (await saver.run(() => groups.addMember(id, p.id).then(() => true))) await members.reload()
+  if (await saver.run(() => groups.addMember(id, p.id).then(() => true))) await membersChanged()
 }
 
 async function remove() {
@@ -75,7 +83,7 @@ function removeMember(userId: string) {
         <ConfirmButton
           label="Delete"
           title="Delete group?"
-          :message="`${group.display_name} and its memberships and role assignments are deleted.`"
+          :message="`${group.display_name} and its memberships, member groups and role assignments are deleted.`"
           danger
           :action="remove"
         />
@@ -84,7 +92,7 @@ function removeMember(userId: string) {
     <ErrorAlert :error="loader.error.value" />
     <ManagedNote v-if="group?.managed">
       the next apply restores what the tenant file declares: the description (when the file sets
-      one) and the declared members (members added here and not declared stay). Given a different
+      one) and the declared members and member groups (those added here and not declared stay). Given a different
       name here (beyond letter case), the group no longer matches the file, so the next apply deletes
       it and creates the declared one anew.
     </ManagedNote>
@@ -202,7 +210,7 @@ function removeMember(userId: string) {
                     :message="`Remove ${m.email} from this group?`"
                     danger
                     :action="() => removeMember(m.id)"
-                    @done="members.reload()"
+                    @done="membersChanged"
                   />
                 </td>
               </tr>
@@ -210,6 +218,19 @@ function removeMember(userId: string) {
           </table>
         </ListShell>
       </div>
+    </div>
+    <div
+      v-if="group"
+      class="mt-6 space-y-6"
+    >
+      <GroupNesting
+        :group-id="id"
+        @changed="effective?.reload()"
+      />
+      <TransitiveMembers
+        ref="effective"
+        :group-id="id"
+      />
     </div>
   </section>
 </template>
