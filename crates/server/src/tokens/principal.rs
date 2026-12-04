@@ -1,10 +1,11 @@
-//! Directory facts that become claims: group memberships and app roles.
+//! Directory facts that become claims: group memberships (transitive, see
+//! [`user_groups`]) and app roles.
 
 use anyhow::Context;
 use entity::{
     app_role_assignments, app_roles, applications,
     enums::{GroupsClaimFormat, IdTokenGroups, IdTokenRoles, member_type},
-    group_members, groups,
+    groups,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::Condition,
@@ -13,22 +14,9 @@ use uuid::Uuid;
 
 use super::claims::MAX_GROUPS;
 
-pub async fn user_groups(
-    conn: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    user_id: Uuid,
-) -> anyhow::Result<Vec<Uuid>> {
-    Ok(group_members::Entity::find()
-        .filter(group_members::Column::TenantId.eq(tenant_id))
-        .filter(group_members::Column::UserId.eq(user_id))
-        .order_by_asc(group_members::Column::GroupId)
-        .all(conn)
-        .await
-        .context("loading group memberships")?
-        .into_iter()
-        .map(|m| m.group_id)
-        .collect())
-}
+/// Every group the user is in, directly or through nested groups: the one
+/// resolution every claim and assignment check uses.
+pub use crate::directory::nesting::user_groups;
 
 /// Values of the `groups` claim for the resource's `groups_claim_format`.
 /// Above [`MAX_GROUPS`] the claim becomes the overage flag whatever the

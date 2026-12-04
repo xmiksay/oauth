@@ -44,6 +44,7 @@ mod m20261203_000023_id_token_roles;
 mod m20261204_000024_managed_client_secrets;
 mod m20261204_000025_pkce_required;
 mod m20261204_000026_localhost_redirect;
+mod m20261204_000027_group_nesting;
 
 pub struct Migrator;
 
@@ -77,6 +78,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261204_000024_managed_client_secrets::Migration),
             Box::new(m20261204_000025_pkce_required::Migration),
             Box::new(m20261204_000026_localhost_redirect::Migration),
+            Box::new(m20261204_000027_group_nesting::Migration),
         ]
     }
 }

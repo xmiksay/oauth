@@ -61,9 +61,41 @@ pub struct UserSpec {
 pub struct GroupSpec {
     pub display_name: String,
     pub description: Option<String>,
-    /// Member emails.
+    /// Members: user emails, and `{ group: <name> }` for member groups.
     #[serde(default)]
-    pub members: Vec<String>,
+    pub members: Vec<MemberSpec>,
+}
+
+/// A group member: a user by email (a plain string) or a group by name.
+#[derive(Debug, Deserialize)]
+#[serde(untagged, expecting = "a user email or `{ group: <group name> }`")]
+pub enum MemberSpec {
+    User(String),
+    Group(MemberGroupSpec),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberGroupSpec {
+    pub group: String,
+}
+
+impl GroupSpec {
+    /// Emails of the member users.
+    pub fn member_users(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().filter_map(|m| match m {
+            MemberSpec::User(email) => Some(email.as_str()),
+            MemberSpec::Group(_) => None,
+        })
+    }
+
+    /// Names of the member groups.
+    pub fn member_groups(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().filter_map(|m| match m {
+            MemberSpec::Group(g) => Some(g.group.as_str()),
+            MemberSpec::User(_) => None,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]

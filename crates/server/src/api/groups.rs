@@ -34,7 +34,7 @@ use crate::{
 /// write can hit), since they can be the `groups` claim.
 pub(crate) const NAME_TAKEN: &str = "another group already has this name (letter case is ignored)";
 
-fn view(g: &groups::Model) -> Value {
+pub(crate) fn view(g: &groups::Model) -> Value {
     json!({
         "id": g.id,
         "display_name": g.display_name,
@@ -191,7 +191,8 @@ pub async fn remove(
     caller.require(Area::Directory, Access::Write)?;
     let txn = state.db.begin().await?;
     let group = find_group(&txn, caller.tenant_id(), id).await?;
-    // Memberships and app role assignments of the group cascade.
+    // Memberships, nestings (both ways) and app role assignments of the
+    // group cascade.
     groups::Entity::delete_by_id(id).exec(&txn).await?;
     caller
         .audit(

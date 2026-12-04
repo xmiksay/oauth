@@ -17,6 +17,11 @@ groups:
   - display_name: Engineers
     description: Everyone building Inventory
     members: [dev@contoso.example]
+  - display_name: Inventory admins
+    members:
+      - ops@contoso.example            # a user, by email
+      - group: Engineers               # a member group, by name: its members
+                                       # (transitively) are members here too
 
 identity_providers:
   - name: Corporate SSO

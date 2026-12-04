@@ -20,8 +20,9 @@ need no consent (grants are keyed by a resource app).
 
 An app with `assignment_required` (default off; not settable on built-in
 apps) only serves principals holding one of its roles (`oidc::assignment`):
-a user needs one of its user roles assigned directly or through a group, an
-app one of its application permissions — exactly the roles that would
+a user needs one of its user roles assigned directly or through a group
+(nested groups count: a role of a parent group reaches its member groups'
+members), an app one of its application permissions — exactly the roles that would
 become the `roles` claim. It applies to the app as **client** (users signing
 in to it) and as **resource** (delegated tokens for it need the user's
 assignment, app-only tokens the calling app's). Checked at authorize after

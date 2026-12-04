@@ -132,9 +132,12 @@ is pending it stops before any write and says to run `oauth serve` or
 **One transaction.** Everything runs in one database transaction holding a
 per-tenant advisory lock (concurrent applies of a tenant serialize): the file
 applies completely or not at all. `--dry-run` runs exactly the same steps and
-rolls back, so its output is exactly what an apply would change. Right after
-that lock it takes every identity provider of the tenant `FOR UPDATE` (in id
-order), before it touches any user: the global lock order is IdP → user, and
+rolls back, so its output is exactly what an apply would change. When the
+file lists a member group it then takes the tenant's group nesting lock
+(the advisory lock the management API's nesting writes take before any
+row lock, so it never deadlocks with them): cycle and depth checks see
+every committed nesting. Right after that it takes every identity
+provider of the tenant `FOR UPDATE` (in id order), before it touches any user: the global lock order is IdP → user, and
 a federated sign-in holds its provider `FOR SHARE` while it locks the user
 and writes mapped memberships. Sign-ins through the tenant's providers wait
 for the apply to finish (they never deadlock with it), and no group mapping
@@ -161,8 +164,8 @@ and then fail with `invalid_grant` if the app is gone.
 
 Apply takes these locks in the same order. It first locks the existing
 users and groups the file refers to, declared or not (group members,
-directory roles and role assignments of users; declared groups and groups
-it assigns roles to) `FOR KEY SHARE`, in id order, then every user it
+directory roles and role assignments of users; declared groups, groups
+it lists as member groups and groups it assigns roles to) `FOR KEY SHARE`, in id order, then every user it
 writes `FOR UPDATE`: directory role changes, the undeclared users it
 deletes at the end, then the users it disables (all of them before it
 revokes the first one's sessions and tokens). Then it locks, in one
@@ -291,7 +294,9 @@ users:                               # by email
 groups:                              # by display_name (case-insensitive)
   - display_name: Engineers
     description: …                   # optional
-    members: [a@example.com]         # emails of existing or declared users
+    members:                         # existing or declared users and groups
+      - a@example.com                # a user, by email
+      - group: Platform              # a member group, by display_name
 identity_providers:                  # by name
   - name: Corporate SSO
     kind: oidc|google|entra|github   # optional (default oidc), fixed after create
@@ -340,6 +345,17 @@ the tokens issued under it; narrowing revokes the grant (and its refresh
 tokens) and grants the new set, like a revoke + grant through the API.
 Removing a managed scope drops it from consent grants and revokes the
 refresh tokens carrying it (as `DELETE …/scopes/{id}`).
+
+Member groups (`{ group: <name> }` in `members`) become managed nestings
+(the group is a member of the declared one; an existing nesting is
+adopted, `~ member group X of Y: adopted`), written after every declared
+group exists, through the management API's checks: a nesting that makes a
+cycle or a chain of more than 8 groups in groups fails the file. Managed
+nestings the file no longer lists are removed first (`- member group X of
+Y`), so a file may turn a nesting around in one run; nestings apply didn't
+create or adopt stay. A group referenced only as a member group is locked
+with the other referenced groups, and naming one the file deletes is an
+error like any other reference.
 
 Group members listed in the file become manual, managed members. Removing
 one from the file removes the membership — unless an identity provider's

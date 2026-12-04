@@ -31,7 +31,7 @@ fn unique<'a, T>(
     what: &str,
 ) -> anyhow::Result<()>
 where
-    T: 'a,
+    T: 'a + ?Sized,
 {
     let mut seen = HashSet::new();
     for item in items {
@@ -100,10 +100,16 @@ impl Spec {
             )?;
         }
         for group in &self.groups {
+            let of = &group.display_name;
             unique(
-                &group.members,
+                group.member_users(),
                 |m| m.trim().to_lowercase(),
-                &format!("member of `{}`", group.display_name),
+                &format!("member of `{of}`"),
+            )?;
+            unique(
+                group.member_groups(),
+                |g| g.trim().to_lowercase(),
+                &format!("member group of `{of}`"),
             )?;
         }
         unique(

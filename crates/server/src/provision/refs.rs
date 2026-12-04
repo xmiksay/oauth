@@ -38,16 +38,21 @@ pub struct Refs<'a> {
 fn user_refs(spec: &Spec) -> impl Iterator<Item = &str> {
     spec.groups
         .iter()
-        .flat_map(|g| g.members.iter())
-        .chain(spec.directory_roles.iter().map(|d| &d.user))
-        .chain(spec.role_assignments.iter().filter_map(|a| a.user.as_ref()))
-        .map(String::as_str)
+        .flat_map(|g| g.member_users())
+        .chain(spec.directory_roles.iter().map(|d| d.user.as_str()))
+        .chain(
+            spec.role_assignments
+                .iter()
+                .filter_map(|a| a.user.as_deref()),
+        )
 }
 
 fn group_refs(spec: &Spec) -> impl Iterator<Item = &str> {
-    spec.role_assignments
-        .iter()
-        .filter_map(|a| a.group.as_deref())
+    spec.groups.iter().flat_map(|g| g.member_groups()).chain(
+        spec.role_assignments
+            .iter()
+            .filter_map(|a| a.group.as_deref()),
+    )
 }
 
 /// User and group names `principals` returns.
@@ -57,10 +62,10 @@ pub struct Principals<'a> {
 }
 
 /// The users and groups apply may insert rows pointing at (memberships,
-/// directory roles, role assignments), declared or not, plus every group it
-/// declares. An existing one that apply leaves unchanged is never written
-/// before those inserts, so their FK check would be its first lock on it
-/// (`provision::run`).
+/// member groups, directory roles, role assignments), declared or not,
+/// plus every group it declares. An existing one that apply leaves
+/// unchanged is never written before those inserts, so their FK check would
+/// be its first lock on it (`provision::run`).
 pub fn principals(spec: &Spec) -> Principals<'_> {
     let declared = spec.groups.iter().map(|g| g.display_name.as_str());
     Principals {
@@ -156,7 +161,7 @@ mod tests {
             r"
 tenant: t
 users: [{ email: Alice@example.com, display_name: A }]
-groups: [{ display_name: Eng, members: [alice@example.com, bob@example.com] }]
+groups: [{ display_name: Eng, members: [alice@example.com, bob@example.com, { group: Platform }] }]
 applications:
   - client_id: web
     display_name: Web
@@ -175,7 +180,10 @@ admin_consents: [{ client: web, resource: api }]
             refs.users.into_iter().collect::<Vec<_>>(),
             ["bob@example.com", "carol@example.com"]
         );
-        assert_eq!(refs.groups.into_iter().collect::<Vec<_>>(), ["Ops"]);
+        assert_eq!(
+            refs.groups.into_iter().collect::<Vec<_>>(),
+            ["Ops", "Platform"]
+        );
         assert_eq!(refs.apps.into_iter().collect::<Vec<_>>(), ["api", "sync"]);
         let all = principals(&spec);
         assert_eq!(
@@ -184,7 +192,7 @@ admin_consents: [{ client: web, resource: api }]
         );
         assert_eq!(
             all.groups.into_iter().collect::<Vec<_>>(),
-            ["Eng", "Ops", "eng"]
+            ["Eng", "Ops", "Platform", "eng"]
         );
     }
 

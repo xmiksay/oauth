@@ -12,6 +12,7 @@ pub mod groups;
 pub mod mail;
 pub mod mgmt;
 pub mod mrrt;
+pub mod nesting;
 pub mod passkeys;
 pub mod seed;
 pub mod telegram;

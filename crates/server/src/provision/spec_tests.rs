@@ -147,6 +147,33 @@ fn duplicates_are_rejected() {
 }
 
 #[test]
+fn members_list_users_and_groups() {
+    let spec = parse(
+        "tenant: t\ngroups:\n  - display_name: K8s admins\n    members: [a@b.c, { group: Platform }, B@b.c]\n",
+    )
+    .unwrap();
+    let group = spec.groups.first().unwrap();
+    assert_eq!(group.member_users().collect::<Vec<_>>(), ["a@b.c", "B@b.c"]);
+    assert_eq!(group.member_groups().collect::<Vec<_>>(), ["Platform"]);
+    for (bad, what) in [
+        (
+            "[{ user: a@b.c }]",
+            "a user email or `{ group: <group name> }`",
+        ),
+        ("[{ group: P, extra: 1 }]", "a user email or"),
+        (
+            "[{ group: P }, { group: p }]",
+            "duplicate member group of `G`",
+        ),
+        ("[a@b.c, A@B.C]", "duplicate member of `G`"),
+    ] {
+        let file = format!("tenant: t\ngroups:\n  - {{ display_name: G, members: {bad} }}\n");
+        let err = format!("{:#}", parse(&file).unwrap_err());
+        assert!(err.contains(what), "{bad}: {err}");
+    }
+}
+
+#[test]
 fn assignments_need_exactly_one_principal() {
     for bad in [
         "tenant: t\nrole_assignments:\n  - { resource: a, role: R }\n",

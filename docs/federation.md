@@ -253,6 +253,12 @@ half of it. Every membership added or removed is audited
 (`group.member_add` / `group.member_remove`, user → group, `via:
 "federation"`, `idp_id`).
 
+Mappings only ever add and remove the user's own memberships, never a
+group-in-group nesting ([nested groups](api/management.md#groups--read-any-role-write-globaladmin-useradmin-readwriteall)).
+A mapping may target a parent group: the user then also belongs to every
+group that group is (transitively) a member of, with their roles, for as
+long as the mapped membership lasts.
+
 For a linked identity and at JIT the mappings apply as soon as the
 upstream identity is resolved, before any local stage (MFA, password
 change) that follows: the upstream is authoritative for what its claims

@@ -288,6 +288,25 @@ can be the `groups` claim (`groups_claim_format`).
 | `GET groups/{id}/members` *paged* | – | `User`s, each with the membership's source: `manual` (an administrator added it) and `idp_id` (kept by that identity provider's group mappings, else `null`; a manual membership a mapping also grants carries both; a mapped membership removed by hand comes back at the user's next sign-in) |
 | `POST groups/{id}/members` | `{ user_id }` | 204 (409 if already a member; a membership only a federation group mapping kept becomes manual as well, so it stays when the mapping lets go) |
 | `DELETE groups/{id}/members/{user_id}` | – | 204 (also a mapped membership; a mapping adds it again at the user's next sign-in while the claim value is there) |
+| `GET groups/{id}/member-groups` *paged* | – | `Group`s that are direct members of the group |
+| `POST groups/{id}/member-groups` | `{ group_id }` | 204 (409 if already a member; 400 if the group doesn't exist, if it would make a cycle — the group itself, or one it is (transitively) a member of — or if the longest chain of groups in groups would exceed 8 edges) |
+| `DELETE groups/{id}/member-groups/{group_id}` | – | 204 |
+| `GET groups/{id}/member-of` *paged* | – | `Group`s the group is a direct member of |
+| `GET groups/{id}/transitive-members` *paged* | – | `User`s in the group directly or through its member groups (each once), each with `path`: `[{ id, display_name }]`, the shortest chain of groups from this group down to the one the user is directly in (`[this group]` for a direct member; ties go to the smallest group ids) |
+
+**Nested groups.** A group can be a member of another group; its members
+(users, and recursively its member groups' members) are then members of
+that group too, everywhere membership counts: the `groups` claim of
+access tokens, ID tokens and userinfo (every group directly or
+transitively, overage counted on that set), `id_token_groups: assigned`,
+app role assignments to a group (`roles`, `assignment_required`). Removing
+a nesting works like removing a member: the next token, refresh or
+userinfo call reads the new set (a refresh is refused when the user is no
+longer assigned). Nesting is managed only here, in the admin UI and by
+`oauth apply`; federation group mappings add users only (a mapping may
+target a parent group). Deleting a group removes its nestings both ways.
+Nesting writes of a tenant are serialized (the cycle and depth checks see
+every committed edge).
 
 ## Directory roles — read: any role; write: GlobalAdmin (delegated) only
 
@@ -367,6 +386,7 @@ exclusive, RFC 3339) → `AuditEvent`s.
 | `identity_provider.group_mapping_add`, `identity_provider.group_mapping_remove` | GlobalAdmin → identity provider | `mapping_id`, `claim`, `value`, `group_id`, `group_display_name` (add) / `memberships_removed` (remove) |
 | `user.email_verify_request`, `user.email_verify`, `user.email_change_request`, `user.email_change_complete`, `user.password_reset_request`, `user.password_reset_complete`, `user.invite_accept`, `user.notification_prefs_update` | user → self (link redemptions: by the link's user, with the caller's IP) | `email` / `new_email` / `events` |
 | `group.create`, `group.update`, `group.delete`, `group.member_add`, `group.member_remove` | → group (a federation group mapping on sign-in: user → group; a repoint, IdP / mapping delete or unlink dropping mapped memberships: admin / user → group) | `display_name`, `fields`, `user_id`; by a mapping also `via: "federation"`, `idp_id` |
+| `group.member_group_add`, `group.member_group_remove` | → the parent group | `group_id` (the member group), `display_name` (add) |
 | `directory_role.assign`, `directory_role.unassign` | → user | `role`, `assignment_id` |
 | `application.create`, `application.update`, `application.delete`, `application.secret_add`, `application.secret_remove`, `application.scope_add`, `application.scope_update`, `application.scope_remove`, `application.role_add`, `application.role_update`, `application.role_remove`, `application.permission_add`, `application.permission_remove` | → application | `client_id`, `fields`, `secret_id` (+ `never_expires`, `caller_supplied` on `secret_add`), `scope_id`/`role_id` + `value`, `permission_id` |
 | `app_role_assignment.create`, `app_role_assignment.delete` | → assignment | create: `resource_client_id`, `role`, `principal_type`, `principal_id`; delete: `resource_client_id`, `app_role_id` |

@@ -19,6 +19,7 @@ pub mod directory_role_assignments;
 pub mod email_tokens;
 pub mod federation_states;
 pub mod group_members;
+pub mod group_nestings;
 pub mod groups;
 pub mod identity_providers;
 pub mod idp_group_mappings;

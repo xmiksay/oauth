@@ -18,6 +18,7 @@ mod apps;
 mod consents;
 mod ctx;
 mod grant_locks;
+mod group_nestings;
 mod groups;
 mod idps;
 mod refs;
@@ -90,6 +91,12 @@ pub async fn run(
     ))
     .await
     .context("acquiring apply lock")?;
+    // The tenant's group nesting lock (`directory::nesting`) comes before
+    // any row lock, as in the management API's nesting writes: nothing
+    // waits for it while holding a row, so it can't deadlock.
+    if group_nestings::declared(&spec.groups) {
+        directory::nesting::lock(&txn, tenant.id).await?;
+    }
     // Managed client secrets never expire when the tenant allows it. Its row
     // is held `FOR SHARE` from here, before any other lock, like the API's
     // secret create takes it before the app.
@@ -146,6 +153,7 @@ pub async fn run(
     groups::lock_referenced(&txn, &cx, &principals.groups).await?;
     let disabled = users::apply(&txn, &mut cx, &spec.users, env).await?;
     groups::apply(&txn, &mut cx, &spec.groups).await?;
+    group_nestings::apply(&txn, &mut cx, &spec.groups).await?;
     idps::apply(&txn, &mut cx, config, &spec.identity_providers, env).await?;
     access::directory_roles(&txn, &mut cx, &spec.directory_roles).await?;
     let stale_users = users::lock_stale(&txn, &cx).await?;

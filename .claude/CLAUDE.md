@@ -251,6 +251,15 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   the client's registration.
 - Background work goes in `jobs` behind `jobs::try_lock` (per-run
   `pg_try_advisory_xact_lock`) so replicas never double-run it.
+- Nested groups (`directory::nesting`, `group_nestings`): membership is
+  transitive everywhere it counts — resolve a user's groups only through
+  `nesting::user_groups` (= `tokens::principal::user_groups`, one recursive
+  CTE), never by reading `group_members` alone. Edges are added only via
+  `nesting::insert_edge` (cycle + depth ≤ `MAX_DEPTH` 8 check) while holding
+  `nesting::lock` (per-tenant `group-nesting:` advisory xact lock), taken
+  before any row lock of the transaction (apply: right after its own
+  advisory lock, only when the file lists a member group); removals need no
+  lock. Federation group mappings never write edges.
 - Apps with `assignment_required` serve only principals holding one of
   their roles (`oidc::assignment`): authorize (after sign-in, before
   consent) → `access_denied`; every grant minting delegated tokens calls

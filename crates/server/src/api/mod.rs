@@ -17,6 +17,7 @@ mod auth;
 pub(crate) mod consents;
 pub(crate) mod directory_roles;
 mod extract;
+mod group_nesting;
 pub(crate) mod groups;
 pub(crate) mod guard;
 pub(crate) mod identity_providers;
@@ -165,6 +166,22 @@ pub fn router() -> Router<AppState> {
         .route(
             &format!("{T}/groups/{{id}}/members/{{user_id}}"),
             delete(groups::remove_member),
+        )
+        .route(
+            &format!("{T}/groups/{{id}}/member-groups"),
+            get(group_nesting::member_groups).post(group_nesting::add_member_group),
+        )
+        .route(
+            &format!("{T}/groups/{{id}}/member-groups/{{member_id}}"),
+            delete(group_nesting::remove_member_group),
+        )
+        .route(
+            &format!("{T}/groups/{{id}}/member-of"),
+            get(group_nesting::member_of),
+        )
+        .route(
+            &format!("{T}/groups/{{id}}/transitive-members"),
+            get(group_nesting::transitive_members),
         )
         .route(
             &format!("{T}/directory-roles"),

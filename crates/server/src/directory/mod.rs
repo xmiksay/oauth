@@ -3,6 +3,7 @@
 //! [`DirectoryError`] into [`AppError`].
 
 pub mod builtin_apps;
+pub mod nesting;
 pub mod password;
 mod retired_slugs;
 pub mod slug;

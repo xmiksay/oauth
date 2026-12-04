@@ -75,6 +75,8 @@ event_types! {
     GroupDelete => "group.delete",
     GroupMemberAdd => "group.member_add",
     GroupMemberRemove => "group.member_remove",
+    GroupMemberGroupAdd => "group.member_group_add",
+    GroupMemberGroupRemove => "group.member_group_remove",
     DirectoryRoleAssign => "directory_role.assign",
     DirectoryRoleUnassign => "directory_role.unassign",
     ApplicationCreate => "application.create",

@@ -36,7 +36,8 @@ pub async fn apply(
     for spec in specs {
         let what = || format!("group `{}`", spec.display_name);
         let group = upsert(conn, cx, spec).await.with_context(what)?;
-        members(conn, cx, &group, &spec.members)
+        let emails: Vec<&str> = spec.member_users().collect();
+        members(conn, cx, &group, &emails)
             .await
             .with_context(what)?;
     }
@@ -134,13 +135,14 @@ async fn upsert(
     Ok(updated)
 }
 
-/// Members the file lists become manual, managed members; managed members
-/// it no longer lists leave ([`release`]).
+/// Member users the file lists become manual, managed members; managed
+/// members it no longer lists leave ([`release`]). Member groups:
+/// `group_nestings`.
 async fn members(
     conn: &impl ConnectionTrait,
     cx: &mut Ctx,
     group: &groups::Model,
-    emails: &[String],
+    emails: &[&str],
 ) -> anyhow::Result<()> {
     let tenant_id = cx.tenant_id;
     let mut wanted = Vec::new();
