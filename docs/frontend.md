@@ -10,13 +10,14 @@ writes `<meta name="oauth-tenant" content="{slug}">` into `index.html` (`stores/
 `currentTenant`) — the host can't tell, since the apex tenant is served on the apex, whose first
 label is no slug. Only under the Vite dev server (no meta) is it the first hostname label; a
 single-label dev apex like `localhost` takes `APEX_TENANT` from the repo's `.env`
-(`__APEX_TENANT__`) or, without one, redirects to `<system slug>.<host>/admin`, the slug being
+(`__APEX_TENANT__`; it stays set there for this, although the server ignores it once it stored
+that tenant on the apex) or, without one, redirects to `<system slug>.<host>/admin`, the slug being
 `SYSTEM_TENANT_SLUG` from that `.env`, which `vite.config.ts` bakes in as `__SYSTEM_TENANT_SLUG__`,
 default `system` (`tenant-defines.ts` also refuses a malformed slug or an `APEX_TENANT` equal to
 it). Only the dev server reads the `.env`: `vite build` and vitest always get `system` / no apex
 tenant, so tests are hermetic and a local `.env` can't break a build. Another tenant's origin comes
 from the tenant object's `origin` (management API), never from swapping host labels — except the
-create-tenant form's preview of a not-yet-created tenant, which can never be the `APEX_TENANT`
+create-tenant form's preview of a not-yet-created tenant, which is always created on its subdomain
 (`stores/tenant` `tenantOrigin`). Whether the page's tenant IS the system tenant comes from
 `me.tenant_is_system` (`auth.isSystemAdmin` = that + GlobalAdmin), never from the host label; dev
 runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept

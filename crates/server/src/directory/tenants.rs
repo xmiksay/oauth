@@ -105,6 +105,8 @@ async fn insert_rows(
     keys: &TenantKeys,
 ) -> Result<tenants::Model, DirectoryError> {
     let display_name = display_name(new.display_name, "tenant")?;
+    // Every new tenant, and always the system tenant, is on its subdomain.
+    let placement = TenantPlacement::Subdomain;
     let row = tenants::ActiveModel {
         id: Set(Uuid::now_v7()),
         slug: Set(new.slug.to_owned()),
@@ -112,8 +114,11 @@ async fn insert_rows(
         is_system: Set(is_system),
         // The UNIQUE key on it is what allows only one system tenant.
         system_slot: Set(is_system.then_some(true)),
-        // Every new tenant, and always the system tenant, is on its subdomain.
-        placement: Set(TenantPlacement::Subdomain),
+        placement: Set(placement),
+        host: Set(None),
+        // The schema leaves these ties to the placement to the application.
+        apex_slot: Set(placement.apex_slot()),
+        custom_slot: Set(placement.custom_slot(None)),
         disabled: Set(false),
         ..Default::default()
     };

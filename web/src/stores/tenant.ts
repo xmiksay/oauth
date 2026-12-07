@@ -11,8 +11,8 @@ export function tenantFromMeta(doc: Pick<Document, 'querySelector'> = document):
 
 /**
  * The tenant of a `{slug}.{base host}` hostname: its first label. `null` only for a
- * single-label host such as the dev apex `localhost`. Wrong on a production apex serving
- * `APEX_TENANT` (`id.example.com` is not tenant `id`), hence {@link currentTenant}.
+ * single-label host such as the dev apex `localhost`. Wrong on a production apex serving the
+ * tenant placed there (`id.example.com` is not tenant `id`), hence {@link currentTenant}.
  */
 export function tenantFromHostname(hostname: string): string | null {
   const [first, ...rest] = hostname.toLowerCase().split('.')
@@ -42,8 +42,10 @@ export function systemAdminUrl(
 
 /**
  * The page's tenant: the server's `<meta>` first; under the Vite dev server the host's first
- * label, or on the single-label dev apex the dev `.env`'s `APEX_TENANT` (`null` without one, and
- * always in builds and tests: the dev apex then redirects to the system admin center).
+ * label, or on the single-label dev apex the dev `.env`'s `APEX_TENANT`, which must name the
+ * tenant the server stores on the apex (the server ignores the variable once it adopted it; the
+ * SPA can't read the placement yet). `null` without one, and always in builds and tests: the
+ * dev apex then redirects to the system admin center.
  */
 export function currentTenant(
   doc: Pick<Document, 'querySelector'> = document,

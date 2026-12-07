@@ -13,7 +13,8 @@ use entity::{
     tenants,
 };
 use sea_orm::{
-    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, QueryFilter,
+    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+    QueryFilter,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ use crate::{
     audit::{EventType, Target},
     authz::{Access, Area},
     config::Config,
+    db::lock::{LockRows, RowLock},
     directory::{self, NewTenant, NewUser, display_name, normalize_email, password, slug},
     error::{AppError, AppResult},
 };
@@ -185,7 +187,7 @@ pub struct UpdateTenant {
     allow_non_expiring_secrets: Option<bool>,
 }
 
-/// Validates and stores the changes on `txn` (loading the tenant there),
+/// Validates and stores the changes on `txn` (locking the tenant there),
 /// auditing them as `caller`.
 async fn save(
     txn: &impl ConnectionTrait,
@@ -193,11 +195,31 @@ async fn save(
     slug: &str,
     body: &UpdateTenant,
 ) -> AppResult<tenants::Model> {
-    let tenant = by_slug(txn, slug).await?;
-    if tenant.is_system && body.disabled == Some(true) {
-        return Err(AppError::Forbidden(
-            "the system tenant cannot be disabled".into(),
-        ));
+    if slug::validate_format(slug).is_err() {
+        return Err(AppError::NotFound);
+    }
+    // Locked: the startup `APEX_TENANT` adoption locks the row too, so a
+    // concurrent disable either sees the adopted placement (403 below) or
+    // commits first and the adoption sees it disabled (refused).
+    let tenant = tenants::Entity::find()
+        .filter(tenants::Column::Slug.eq(slug))
+        .lock_rows(txn.get_database_backend(), RowLock::NoKeyUpdate)
+        .one(txn)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if body.disabled == Some(true) {
+        if tenant.is_system {
+            return Err(AppError::Forbidden(
+                "the system tenant cannot be disabled".into(),
+            ));
+        }
+        // The apex would serve nothing (placements are fixed, so no other
+        // tenant can take it over).
+        if tenant.placement == TenantPlacement::Apex {
+            return Err(AppError::Forbidden(
+                "the apex tenant cannot be disabled".into(),
+            ));
+        }
     }
     let mut row: tenants::ActiveModel = tenant.clone().into();
     let mut fields = Vec::new();
@@ -270,15 +292,6 @@ pub async fn update(
     Path(slug): Path<String>,
     Json(body): Json<UpdateTenant>,
 ) -> AppResult<axum::Json<Value>> {
-    // The apex would serve nothing (placements are fixed, so no other
-    // tenant can take it over).
-    if body.disabled == Some(true)
-        && by_slug(&state.db, &slug).await?.placement == TenantPlacement::Apex
-    {
-        return Err(AppError::Forbidden(
-            "the apex tenant cannot be disabled".into(),
-        ));
-    }
     if body.disabled == Some(false) {
         // Startup refuses enabled tenants whose slug fails today's rules, so
         // enabling one would stop every new replica.

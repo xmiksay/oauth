@@ -124,7 +124,8 @@ pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Nex
         }
         HostKind::Apex if webhook => next.run(req).await,
         HostKind::Apex => {
-            let filter = Condition::all().add(tenants::Column::Placement.eq(TenantPlacement::Apex));
+            // The slot (UNIQUE, indexed), not `placement`: at most one row.
+            let filter = Condition::all().add(tenants::Column::ApexSlot.eq(true));
             match find(&state, filter).await {
                 Ok(None)
                     if req.uri().path() == "/"

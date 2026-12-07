@@ -143,8 +143,9 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   if (!useTenantStore().slug) {
-    // Only the dev apex (`localhost:5173`, which Vite serves) without an APEX_TENANT gets
-    // here; the server redirects its own apex the same way.
+    // Only the dev apex (`localhost:5173`, which Vite serves) without an APEX_TENANT in the
+    // dev `.env` gets here; the server redirects its own apex the same way when no tenant is
+    // placed on it.
     window.location.replace(systemAdminUrl())
     return false
   }

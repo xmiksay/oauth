@@ -3,20 +3,24 @@
 //! the portable 0.4.0 baseline: every write path that can set the value
 //! refuses a violation — management API create and PATCH, `oauth apply`,
 //! bootstrap, the tenants API. (`identifier_uri`'s `api://` rule:
-//! `oidc_security`; normalized keys: `normalized_keys`.)
+//! `oidc_security`; normalized keys: `normalized_keys`.) Likewise the ties
+//! between `tenants.placement`, `host` and the slot columns, which no
+//! portable multi-column CHECK can hold.
 
 use crate::common::{
-    at,
+    self, PUBLIC_URL, at,
     federation::{Fed, IDPS},
-    flow::Fixture,
+    flow::{Fixture, T},
     groups::{group, map},
     mgmt::{app_admin_token, call, mint_user_token, post},
 };
 use axum::http::{Method, StatusCode};
+use entity::{enums::TenantPlacement, tenants};
 use oauth_server::{
-    bootstrap, directory,
+    bootstrap, db, directory,
     provision::{self, Options},
 };
+use sea_orm::EntityTrait;
 use serde_json::{Value, json};
 
 const APPS: &str = "/api/v1/applications";
@@ -191,17 +195,7 @@ async fn group_mapping_claims_and_values_are_checked() {
 #[tokio::test]
 async fn tenant_slugs_are_dns_labels_on_every_path() {
     let f = Fixture::new().await;
-    let opts = bootstrap::Options {
-        admin_email: Some("root@example.com".into()),
-        ..Default::default()
-    };
-    bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
-    let system = directory::find_system_tenant(&f.db).await.unwrap().unwrap();
-    let root = directory::find_user_by_email(&f.db, system.id, "root@example.com")
-        .await
-        .unwrap()
-        .unwrap();
-    let token = mint_user_token(&f.db, &f.config, &system, &root).await;
+    let (_, token) = system_admin(&f).await;
     let bad = [
         "Upper",
         "under_score",
@@ -239,5 +233,87 @@ async fn tenant_slugs_are_dns_labels_on_every_path() {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+/// The system admin `root@example.com` (bootstrapped) and a token of theirs.
+async fn system_admin(f: &Fixture) -> (tenants::Model, String) {
+    let opts = bootstrap::Options {
+        admin_email: Some("root@example.com".into()),
+        ..Default::default()
+    };
+    bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
+    let system = directory::find_system_tenant(&f.db).await.unwrap().unwrap();
+    let root = directory::find_user_by_email(&f.db, system.id, "root@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let token = mint_user_token(&f.db, &f.config, &system, &root).await;
+    (system, token)
+}
+
+async fn placement_of(f: &Fixture, slug: &str) -> TenantPlacement {
+    let t = directory::find_tenant_by_slug(&f.db, slug)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_slots_follow_placement(&t);
+    t.placement
+}
+
+fn assert_slots_follow_placement(t: &tenants::Model) {
+    let p = t.placement;
+    assert_eq!(t.apex_slot, p.apex_slot(), "{}", t.slug);
+    assert_eq!(
+        t.custom_slot,
+        p.custom_slot(t.host.as_deref()),
+        "{}",
+        t.slug
+    );
+    assert_eq!(t.host.is_some(), p.has_custom_host(), "{}", t.slug);
+}
+
+#[tokio::test]
+async fn placement_slots_and_host_agree_on_every_path() {
+    use TenantPlacement::{Apex, Subdomain};
+    let f = Fixture::new().await;
+    // `directory::create_tenant` (the fixture's tenant).
+    assert_eq!(placement_of(&f, T).await, Subdomain);
+    // Bootstrap: the system tenant, then a regular one (`TENANT=`).
+    let (system, token) = system_admin(&f).await;
+    assert_eq!(placement_of(&f, &system.slug).await, Subdomain);
+    let opts = bootstrap::Options {
+        admin_email: Some("boss@example.com".into()),
+        tenant: Some(bootstrap::TenantOptions {
+            slug: "fabrikam".into(),
+            display_name: None,
+        }),
+        ..Default::default()
+    };
+    bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
+    assert_eq!(placement_of(&f, "fabrikam").await, Subdomain);
+    // The tenants API.
+    let body = json!({ "slug": "northwind", "display_name": "N", "admin_email": "a@b.c" });
+    let (status, out) = call(
+        &f.app,
+        Method::POST,
+        &at(&system.slug, "/api/v1/tenants"),
+        Some(&token),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert_eq!(placement_of(&f, "northwind").await, Subdomain);
+    // The `APEX_TENANT` adoption, the one path that changes a placement.
+    let config = common::config_with(
+        &f.config.database_url,
+        PUBLIC_URL,
+        &[("APEX_TENANT", "fabrikam")],
+    )
+    .unwrap();
+    db::migrate_and_reconcile(&f.db, &config).await.unwrap();
+    assert_eq!(placement_of(&f, "fabrikam").await, Apex);
+    for t in tenants::Entity::find().all(&f.db).await.unwrap() {
+        assert_slots_follow_placement(&t);
     }
 }

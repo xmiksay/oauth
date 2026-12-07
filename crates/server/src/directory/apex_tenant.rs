@@ -9,8 +9,10 @@ use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
 };
 
-use super::find_tenant_by_slug;
-use crate::config::Config;
+use crate::{
+    config::Config,
+    db::lock::{LockRows, RowLock},
+};
 
 /// Startup (`db::migrate_and_reconcile`, inside its locked transaction):
 /// with `APEX_TENANT` set and no `apex` tenant stored, the named tenant
@@ -22,7 +24,8 @@ pub async fn adopt(conn: &impl ConnectionTrait, config: &Config) -> anyhow::Resu
         return Ok(());
     };
     let stored = tenants::Entity::find()
-        .filter(tenants::Column::Placement.eq(TenantPlacement::Apex))
+        // The slot, not `placement`: its UNIQUE key makes it at most one row.
+        .filter(tenants::Column::ApexSlot.eq(true))
         .one(conn)
         .await
         .context("looking up the apex tenant")?;
@@ -36,11 +39,20 @@ pub async fn adopt(conn: &impl ConnectionTrait, config: &Config) -> anyhow::Resu
         }
         tracing::warn!(
             tenant = slug,
-            "APEX_TENANT is ignored: the tenant is stored as the apex tenant; unset it"
+            "APEX_TENANT is ignored: the tenant is stored as the apex tenant; unset it (a dev .env \
+         keeps it for the Vite dev server)"
         );
         return Ok(());
     }
-    let tenant = match find_tenant_by_slug(conn, slug).await? {
+    // Locked like the tenants API's PATCH: a concurrent disable either
+    // commits first (seen below, refused) or sees the adopted placement.
+    let named = tenants::Entity::find()
+        .filter(tenants::Column::Slug.eq(slug))
+        .lock_rows(conn.get_database_backend(), RowLock::NoKeyUpdate)
+        .one(conn)
+        .await
+        .context("locking the APEX_TENANT tenant")?;
+    let tenant = match named {
         None => bail!(
             "APEX_TENANT `{slug}`: no such tenant. Create it on the system tenant's admin \
              center (with APEX_TENANT unset), then set APEX_TENANT"
@@ -68,7 +80,7 @@ pub async fn adopt(conn: &impl ConnectionTrait, config: &Config) -> anyhow::Resu
     tracing::warn!(
         tenant = slug,
         "APEX_TENANT adopted: the tenant is now stored as the apex tenant and the variable is \
-         ignored from now on; unset it"
+         ignored from now on; unset it (a dev .env keeps it for the Vite dev server)"
     );
     Ok(())
 }
