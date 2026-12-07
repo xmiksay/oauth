@@ -69,7 +69,8 @@ impl Migrated {
 
 /// [`migrate`], then the system tenant's slug
 /// ([`directory::reconcile_system_slug`]: refuse a mismatch, or rename with
-/// `SYSTEM_TENANT_RENAME=1`), the `APEX_TENANT` adoption
+/// `SYSTEM_TENANT_RENAME=1`), the refusal of enabled tenants with a now
+/// invalid slug or custom host, the `APEX_TENANT` adoption
 /// ([`directory::adopt_apex_tenant`]) and [`builtin_apps::reconcile_all`] in the same
 /// locked transaction, so replicas starting together never interleave
 /// rewrites and nothing serves stale built-in redirect URIs once ready.
@@ -86,6 +87,16 @@ pub async fn migrate_and_reconcile(db: &DatabaseConnection, config: &Config) -> 
              Rename them (UPDATE tenants SET slug = '<new>' WHERE slug = '<old>') or \
              disable them (UPDATE tenants SET disabled = true WHERE slug = '<old>'), \
              then start again",
+            invalid.join(", ")
+        );
+    }
+    let invalid = directory::invalid_enabled_hosts(txn, &config.public_url).await?;
+    if !invalid.is_empty() {
+        anyhow::bail!(
+            "enabled tenants whose custom host is now PUBLIC_URL's host or a name under it, \
+             where requests reach another tenant: {}. \
+             Disable them (UPDATE tenants SET disabled = true WHERE slug = '<slug>') \
+             or restore PUBLIC_URL, then start again",
             invalid.join(", ")
         );
     }

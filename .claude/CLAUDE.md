@@ -185,7 +185,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   and host go through `directory::TenantAddress::new`; the host rule is
   `PublicUrl::check_custom_host` — lower-case DNS name, no port, not the apex nor
   under it — shared with `host_kind`'s `HostKind::Custom`, so a stored host is
-  exactly one requests can reach; a second `custom` tenant on a host → 409 via
+  exactly one requests can reach while `PUBLIC_URL` is unchanged; a changed one
+  is re-checked by `directory::host_still_valid` (startup, re-enable, tenancy); a second `custom` tenant on a host → 409 via
   `db::errors::TENANTS_CUSTOM_SLOT`; no ownership proof, DNS / TLS / ingress are
   ops' job, [docs/deploy.md](../docs/deploy.md#custom-domains)). Realm paths are stripped before routing
   (`tenancy::realm::strip` wraps the whole router; a `RealmPath` extension
@@ -210,7 +211,7 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   origin, shared by realm tenants). `tenancy::resolve_host` gates every route but `/healthz` / `/readyz`
   (authority = absolute-form / `:authority` first, then `Host`, RFC 9112 §3.2.2;
   several `Host` headers → 400; default port normalised; unknown / disabled /
-  other-port / nested hosts, tenants with a now-invalid slug and regular
+  other-port / nested hosts, tenants with a now-invalid slug or custom host and regular
   tenants on a retired system tenant slug → 404; apex →
   the `apex` tenant, or without one `/` → system admin portal; a custom host →
   its `custom` tenant (exact, case-folded, `PUBLIC_URL`'s port), else 404; `/telegram/webhook`
@@ -219,7 +220,10 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   `config.system_tenant_slug` (`directory::reconcile_system_slug`: mismatch →
   refuse, or rename with `SYSTEM_TENANT_RENAME=1`, retiring the old slug in
   `retired_tenant_slugs`), then refuses enabled tenants whose slug fails
-  `slug::validate` or is retired, then adopts `APEX_TENANT` once
+  `slug::validate` or is retired (`directory::invalid_enabled_slugs`) or whose
+  custom host is now `PUBLIC_URL`'s host or under it
+  (`directory::invalid_enabled_hosts`; re-enabling one through the tenants API
+  is a 400), then adopts `APEX_TENANT` once
   (`directory::adopt_apex_tenant`: no `apex` tenant stored → the named one,
   which must exist, be enabled, regular and `subdomain`, becomes it; naming
   another than the stored one → refuse; else a warning that it is ignored;

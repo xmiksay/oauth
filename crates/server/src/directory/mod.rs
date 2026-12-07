@@ -15,7 +15,7 @@ mod users;
 
 use crate::error::AppError;
 
-pub use address::{CREATABLE_PLACEMENTS, TenantAddress, parse_placement};
+pub use address::{CREATABLE_PLACEMENTS, TenantAddress, host_still_valid, parse_placement};
 pub use apex_tenant::adopt as adopt_apex_tenant;
 
 pub use retired_slugs::{
@@ -25,7 +25,8 @@ pub use system_tenant::{SlugOutcome, Via as SlugVia, reconcile_slug as reconcile
 pub(crate) use tenants::create_system_tenant;
 pub use tenants::{
     NewTenant, TenantKeys, create_tenant, create_tenant_placed, find_system_tenant,
-    find_tenant_by_slug, generate_tenant_keys, insert_tenant, invalid_enabled_slugs,
+    find_tenant_by_slug, generate_tenant_keys, insert_tenant, invalid_enabled_hosts,
+    invalid_enabled_slugs,
 };
 pub use users::{
     NewUser, assign_directory_role, create_user, delete_user, find_user_by_email, normalize_email,

@@ -19,7 +19,8 @@ than one `Host` header → 400. It must match exactly: ASCII case-insensitive, t
 default port (`:443` for https, `:80` for http) spelled out counts as none; another port, trailing dot, nested label or
 IP literal → 404. `X-Forwarded-Host` / `Forwarded` are never trusted. Unknown or disabled
 tenants are 404 everywhere, and so are enabled tenants whose slug today's rules reject or
-that hold a slug the system tenant was renamed away from (`retired_tenant_slugs`; startup
+that hold a slug the system tenant was renamed away from (`retired_tenant_slugs`), or whose
+custom host is now `PUBLIC_URL`'s host or a name under it (startup
 refuses to run with any — rename or disable them). Without an `apex` tenant the apex serves
 only `GET /` → 302 `{scheme}://{SYSTEM_TENANT_SLUG}.{host}/admin` and the Telegram webhook (404 on tenant
 hosts); with one, the webhook and that tenant's routes (404 while it is disabled). Either way the

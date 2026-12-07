@@ -80,6 +80,19 @@ impl TenantAddress {
     }
 }
 
+/// Whether a stored tenant address (`tenants.placement` + `host`) still
+/// holds under today's `PUBLIC_URL`: a custom placement's host must still pass
+/// `check_custom_host`. A `PUBLIC_URL` change can put a stored host on the
+/// apex or under it, where requests reach another tenant while this one
+/// still derives its issuer from that host — two tenants on one issuer.
+pub fn host_still_valid(
+    public_url: &PublicUrl,
+    placement: TenantPlacement,
+    host: Option<&str>,
+) -> bool {
+    !placement.has_custom_host() || host.is_some_and(|h| public_url.check_custom_host(h).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +129,22 @@ mod tests {
             TenantAddress::new(&u, P::Subdomain, None).unwrap(),
             TenantAddress::SUBDOMAIN
         );
+    }
+
+    #[test]
+    fn a_stored_host_is_rechecked_against_public_url() {
+        use TenantPlacement as P;
+        let old = PublicUrl::parse("https://id.example.com").unwrap();
+        let new = PublicUrl::parse("https://acme.com").unwrap();
+        for p in [P::Custom, P::CustomRealm] {
+            let host = Some("login.acme.com");
+            assert!(host_still_valid(&old, p, host), "{p:?}");
+            assert!(!host_still_valid(&new, p, host), "{p:?} under the apex");
+            assert!(!host_still_valid(&new, p, Some("acme.com")), "{p:?} apex");
+            assert!(!host_still_valid(&old, p, None), "{p:?} no host");
+        }
+        for p in [P::Subdomain, P::Apex, P::ApexRealm] {
+            assert!(host_still_valid(&new, p, None), "{p:?}");
+        }
     }
 }

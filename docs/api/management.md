@@ -245,7 +245,9 @@ apex tenant ([../deploy.md](../deploy.md#apex-tenant)) can't be disabled
 link to tenants by it. `origin` is the browser origin of its host (`Config::tenant_origin`,
 its CSRF / CORS / WebAuthn origin), which realm tenants share with their host. A disabled tenant whose slug fails today's rules (created
 before they existed, e.g. `www`) or is a slug the system tenant was renamed away from can't be
-re-enabled (`disabled: false` → 400): the server refuses to start with such a tenant enabled.
+re-enabled (`disabled: false` → 400), nor can a `custom` / `custom_realm` tenant whose host is now
+`PUBLIC_URL`'s host or a name under it (`PUBLIC_URL` changed after its creation,
+[../deploy.md](../deploy.md#custom-domains)): the server refuses to start with such a tenant enabled.
 
 `/api/v1/tenants/{slug}/users` lets a system GlobalAdmin help a locked-out
 user (typically a tenant's own GlobalAdmin) of another tenant: unknown slug →

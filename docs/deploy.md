@@ -217,8 +217,15 @@ reads `X-Forwarded-Host`), and a certificate for it (e.g. cert-manager with
 an HTTP-01 issuer, one `Certificate` / ingress TLS entry per custom host; the
 wildcard certificate of `*.{PUBLIC_URL host}` does not cover it). Until all
 three exist the tenant is simply unreachable. A request for a host no tenant
-has is 404. Changing `PUBLIC_URL` so that a custom host falls under it makes
-that tenant unreachable (the host is then read as a subdomain or the apex).
+has is 404. Changing `PUBLIC_URL` so that a custom host becomes its host or a
+name under it would put two tenants on one issuer: requests for that host
+then reach the apex or the subdomain tenant of its first label, while the
+custom tenant still names it as its issuer, origin and RP ID — relying
+parties set up for the custom tenant would fetch the other tenant's
+discovery and JWKS and accept its tokens. So startup refuses to run with
+such a tenant enabled (naming `slug (host)`; disable it or restore
+`PUBLIC_URL`), the tenants API refuses re-enabling one (400) and tenancy
+never serves one.
 
 **Database.** `DATABASE_URL`'s scheme picks the backend: `postgres://`
 (PostgreSQL), `mysql://` (MySQL 8, below) or `sqlite://` (SQLite, below).

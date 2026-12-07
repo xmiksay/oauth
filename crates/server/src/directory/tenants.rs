@@ -3,7 +3,7 @@
 
 use anyhow::Context;
 use entity::{
-    enums::{KeyStatus, SigningAlg},
+    enums::{KeyStatus, SigningAlg, TenantPlacement},
     tenants,
 };
 use sea_orm::{
@@ -12,9 +12,13 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{
-    DirectoryError, TenantAddress, builtin_apps, display_name, retired_slugs, slug, violates_unique,
+    DirectoryError, TenantAddress, builtin_apps, display_name, host_still_valid, retired_slugs,
+    slug, violates_unique,
 };
-use crate::{config::Config, keys};
+use crate::{
+    config::{Config, PublicUrl},
+    keys,
+};
 
 pub struct NewTenant<'a> {
     pub slug: &'a str,
@@ -201,6 +205,31 @@ pub async fn invalid_enabled_slugs(
         .filter(|s| slug::validate(s, system_slug).is_err() || retired.contains(s))
         .collect())
 }
+
+/// `slug (host)` of enabled tenants whose stored custom host fails today's
+/// `PublicUrl::check_custom_host` (`PUBLIC_URL` changed to its parent or
+/// itself after creation): requests for that host reach the apex or a
+/// subdomain tenant while it keeps the host as its issuer, so startup
+/// refuses to run with them.
+pub async fn invalid_enabled_hosts(
+    conn: &impl ConnectionTrait,
+    public_url: &PublicUrl,
+) -> anyhow::Result<Vec<String>> {
+    let rows = tenants::Entity::find()
+        .filter(tenants::Column::Disabled.eq(false))
+        .filter(tenants::Column::Placement.is_in(CUSTOM_PLACEMENTS))
+        .all(conn)
+        .await
+        .context("loading tenants")?;
+    Ok(rows
+        .into_iter()
+        .filter(|t| !host_still_valid(public_url, t.placement, t.host.as_deref()))
+        .map(|t| format!("{} ({})", t.slug, t.host.unwrap_or_default()))
+        .collect())
+}
+
+const CUSTOM_PLACEMENTS: [TenantPlacement; 2] =
+    [TenantPlacement::Custom, TenantPlacement::CustomRealm];
 
 pub async fn find_system_tenant(
     conn: &impl ConnectionTrait,

@@ -313,8 +313,8 @@ pub async fn update(
     Json(body): Json<UpdateTenant>,
 ) -> AppResult<axum::Json<Value>> {
     if body.disabled == Some(false) {
-        // Startup refuses enabled tenants whose slug fails today's rules, so
-        // enabling one would stop every new replica.
+        // Startup refuses enabled tenants whose slug or custom host fails
+        // today's rules, so enabling one would stop every new replica.
         let tenant = by_slug(&state.db, &slug, None).await?;
         if !tenant.is_system {
             if slug::validate(&tenant.slug, &state.config.system_tenant_slug).is_err() {
@@ -325,6 +325,14 @@ pub async fn update(
             }
             // Keeps the shared "reserved" wording that create and the docs use.
             directory::ensure_slug_not_retired(&state.db, &tenant.slug).await?;
+        }
+        let host = tenant.host.as_deref();
+        if !directory::host_still_valid(&state.config.public_url, tenant.placement, host) {
+            return Err(AppError::BadRequest(format!(
+                "tenant host `{}` is now PUBLIC_URL's host or under it; \
+                 the tenant can't be re-enabled",
+                host.unwrap_or_default()
+            )));
         }
     }
     let txn = crate::db::begin(&state.db).await?;

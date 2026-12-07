@@ -105,12 +105,15 @@ async fn find(state: &AppState, filter: Condition) -> Result<Option<tenants::Mod
         .context("looking up tenant")?)
 }
 
-/// Startup refuses enabled tenants with a now-invalid or retired slug; this
-/// also covers one re-enabled at runtime (`www` must never serve a sign-in
-/// page, nor a regular tenant a former system issuer).
+/// Startup refuses enabled tenants with a now-invalid or retired slug or
+/// custom host; this also covers one re-enabled at runtime (`www` must never
+/// serve a sign-in page, nor a regular tenant a former system issuer, nor two
+/// tenants one issuer).
 fn servable(state: &AppState, t: &tenants::Model) -> bool {
+    let config = &state.config;
     !t.disabled
-        && (t.is_system || slug::validate(&t.slug, &state.config.system_tenant_slug).is_ok())
+        && (t.is_system || slug::validate(&t.slug, &config.system_tenant_slug).is_ok())
+        && directory::host_still_valid(&config.public_url, t.placement, t.host.as_deref())
 }
 
 /// Runs `req` with `tenant` resolved, or 404 when it can't be served.
