@@ -17,6 +17,7 @@ const TENANT: Tenant = {
   placement: 'subdomain',
   origin: 'https://acme.id.example.com',
   base_url: 'https://acme.id.example.com',
+  host: null,
   is_system: false,
   disabled: false,
   audit_retention_days: 90,

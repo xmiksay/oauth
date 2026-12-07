@@ -12,6 +12,8 @@ export interface Tenant {
   origin: string
   /** Its base URL = OIDC issuer (`Config::tenant_base_url`); realm placements add `/realms/{slug}`. */
   base_url: string
+  /** The custom host of a `custom` / `custom_realm` tenant, else `null`; fixed at creation. */
+  host: string | null
   display_name: string
   is_system: boolean
   disabled: boolean

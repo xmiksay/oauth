@@ -24,6 +24,7 @@ const tenant = (over: Partial<Tenant>): Tenant => ({
   placement: 'subdomain',
   origin: 'https://contoso.id.example.com',
   base_url: 'https://contoso.id.example.com',
+  host: null,
   display_name: 'Contoso',
   is_system: false,
   disabled: false,
