@@ -225,7 +225,7 @@ async fn finish(
                     session::create(&txn, config, new).await?
                 }
             };
-            cookies.push(cookie::set(config, Kind::Session, &token)?);
+            cookies.push(cookie::set(config, ctx.tenant, Kind::Session, &token)?);
             cookies.push(device::on_sign_in(&txn, ctx, user).await?);
             let details = json!({
                 "session_id": created.id,

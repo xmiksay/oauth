@@ -220,6 +220,7 @@ async fn tenant_slugs_are_dns_labels_on_every_path() {
             tenant: Some(bootstrap::TenantOptions {
                 slug: slug.to_owned(),
                 display_name: None,
+                placement: None,
             }),
             ..Default::default()
         };
@@ -275,7 +276,7 @@ fn assert_slots_follow_placement(t: &tenants::Model) {
 
 #[tokio::test]
 async fn placement_slots_and_host_agree_on_every_path() {
-    use TenantPlacement::{Apex, Subdomain};
+    use TenantPlacement::{Apex, ApexRealm, Subdomain};
     let f = Fixture::new().await;
     // `directory::create_tenant` (the fixture's tenant).
     assert_eq!(placement_of(&f, T).await, Subdomain);
@@ -287,23 +288,43 @@ async fn placement_slots_and_host_agree_on_every_path() {
         tenant: Some(bootstrap::TenantOptions {
             slug: "fabrikam".into(),
             display_name: None,
+            placement: None,
         }),
         ..Default::default()
     };
     bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
     assert_eq!(placement_of(&f, "fabrikam").await, Subdomain);
-    // The tenants API.
-    let body = json!({ "slug": "northwind", "display_name": "N", "admin_email": "a@b.c" });
-    let (status, out) = call(
-        &f.app,
-        Method::POST,
-        &at(&system.slug, "/api/v1/tenants"),
-        Some(&token),
-        Some(&body),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{out}");
-    assert_eq!(placement_of(&f, "northwind").await, Subdomain);
+    let opts = bootstrap::Options {
+        admin_email: Some("boss@example.com".into()),
+        tenant: Some(bootstrap::TenantOptions {
+            slug: "tailspin".into(),
+            display_name: None,
+            placement: Some(ApexRealm),
+        }),
+        ..Default::default()
+    };
+    bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
+    assert_eq!(placement_of(&f, "tailspin").await, ApexRealm);
+    // The tenants API, with each placement it creates.
+    for (slug, placement, expected) in [
+        ("northwind", None, Subdomain),
+        ("adatum", Some("apex_realm"), ApexRealm),
+    ] {
+        let mut body = json!({ "slug": slug, "display_name": "N", "admin_email": "a@b.c" });
+        if let Some(p) = placement {
+            body["placement"] = json!(p);
+        }
+        let (status, out) = call(
+            &f.app,
+            Method::POST,
+            &at(&system.slug, "/api/v1/tenants"),
+            Some(&token),
+            Some(&body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{out}");
+        assert_eq!(placement_of(&f, slug).await, expected);
+    }
     // The `APEX_TENANT` adoption, the one path that changes a placement.
     let config = common::config_with(
         &f.config.database_url,

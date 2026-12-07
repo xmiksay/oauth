@@ -24,6 +24,8 @@ async fn requests_are_counted_with_bounded_labels() {
     let apex = common::PUBLIC_URL;
     common::get(&app, &format!("{apex}/admin/users")).await;
     common::get(&app, &format!("{apex}/no/such/file.js")).await;
+    // A realm path is counted under the route it was stripped to.
+    common::get(&app, &format!("{apex}/realms/acme/admin/users")).await;
     let custom = Request::builder()
         .method("XYZZY1")
         .uri("/healthz")
@@ -69,6 +71,10 @@ async fn requests_are_counted_with_bounded_labels() {
         "{body}"
     );
     assert!(!body.contains("file.js"), "{body}");
+    assert!(
+        !body.contains("/realms/") && !body.contains("acme"),
+        "{body}"
+    );
     // Extension methods collapse into "other".
     assert!(body.contains(r#"method="other""#), "{body}");
     assert!(!body.contains("XYZZY1"), "{body}");

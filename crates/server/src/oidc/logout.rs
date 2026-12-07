@@ -183,5 +183,5 @@ async fn end_session(
         txn.commit().await?;
         tracing::info!(session = %current.id, "session ended by logout");
     }
-    Ok(cookie::clear(&state.config, Kind::Session)?)
+    Ok(cookie::clear(&state.config, tenant, Kind::Session)?)
 }

@@ -68,11 +68,12 @@ pub async fn link(
             "an account of this identity provider is already linked".into(),
         ));
     }
-    let binding =
-        match cookie::read(&headers, &state.config, Kind::TxBinding).find(|v| v.len() == 43) {
-            Some(existing) => existing.to_owned(),
-            None => secret::random_token()?,
-        };
+    let binding = match cookie::read(&headers, &state.config, &caller.tenant, Kind::TxBinding)
+        .find(|v| v.len() == 43)
+    {
+        Some(existing) => existing.to_owned(),
+        None => secret::random_token()?,
+    };
     let session_id = caller
         .session_id
         .ok_or_else(|| AppError::Forbidden("linking needs a signed-in session".into()))?;
@@ -92,7 +93,7 @@ pub async fn link(
     .await?
     {
         Ok(url) => {
-            let set = cookie::set(&state.config, Kind::TxBinding, &binding)?;
+            let set = cookie::set(&state.config, &caller.tenant, Kind::TxBinding, &binding)?;
             let mut response = axum::Json(json!({ "redirect": url })).into_response();
             response.headers_mut().append(header::SET_COOKIE, set);
             response.headers_mut().insert(

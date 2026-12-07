@@ -15,6 +15,7 @@ pub mod mgmt;
 pub mod mrrt;
 pub mod nesting;
 pub mod passkeys;
+pub mod realm;
 pub mod rows;
 pub mod seed;
 pub mod telegram;

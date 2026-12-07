@@ -1,11 +1,17 @@
-//! Tenant resolution from the request host, by the tenants' stored
-//! placement: a `subdomain` tenant `t` lives only at
-//! `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex. Without
-//! one the apex only redirects to the system tenant's admin portal. (Realm
-//! and custom placements are not served yet.) Either way the apex receives the Telegram webhook (which
-//! belongs to no tenant). `X-Forwarded-Host` / `Forwarded` are
-//! ignored on purpose: the issuer is derived from the host, and a client
-//! that could pick it would mint itself another tenant's origin.
+//! Tenant resolution from the request host and path, by the tenants'
+//! stored placement: a `subdomain` tenant `t` lives only at
+//! `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex root,
+//! an `apex_realm` tenant `t` only under `/realms/t` of the apex (with the
+//! prefix stripped before routing by [`realm::strip`], so every route is
+//! the same for both). Without an
+//! `apex` tenant the apex root only redirects to the system tenant's admin
+//! portal. Either way the apex receives the Telegram webhook (which belongs
+//! to no tenant). (Custom hosts are not served yet.) `X-Forwarded-Host` /
+//! `Forwarded` are ignored on purpose: the issuer is derived from the host,
+//! and a client that could pick it would mint itself another tenant's
+//! origin.
+
+pub mod realm;
 
 use std::sync::Arc;
 
@@ -21,24 +27,48 @@ use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
 
 use crate::{
     app::AppState,
-    config::HostKind,
+    config::{HostKind, REALMS_PREFIX},
     directory::{self, slug},
     error::AppError,
     oidc::redirect,
     telegram::webhook,
 };
 
-/// The active tenant whose host the request was sent to. Unknown and
-/// disabled tenants are indistinguishable (404). Resolved once per request by
-/// [`resolve_host`] and kept in the request extensions.
+pub use realm::RealmPath;
+
+/// The active tenant whose address (host, and realm path) the request was
+/// sent to, with its base URL (`Config::tenant_base_url`). Unknown and
+/// disabled tenants are indistinguishable (404). Resolved once per request
+/// by [`resolve_host`] and kept in the request
+/// extensions.
 #[derive(Clone, Debug)]
-pub struct Tenant(pub Arc<tenants::Model>);
+pub struct Tenant {
+    row: Arc<tenants::Model>,
+    base_url: Arc<str>,
+}
+
+impl Tenant {
+    /// Base URL (= issuer): origin, plus `/realms/{slug}` for a realm.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// Path prefix the tenant's routes are served under: `/realms/{slug}`
+    /// for a realm tenant, empty otherwise.
+    pub fn base_path(&self) -> String {
+        if self.row.placement.is_realm() {
+            format!("{REALMS_PREFIX}{}", self.row.slug)
+        } else {
+            String::new()
+        }
+    }
+}
 
 impl std::ops::Deref for Tenant {
     type Target = tenants::Model;
 
     fn deref(&self) -> &tenants::Model {
-        &self.0
+        &self.row
     }
 }
 
@@ -92,7 +122,9 @@ async fn serve(
 ) -> Response {
     match tenant {
         Ok(Some(tenant)) if servable(state, &tenant) => {
-            req.extensions_mut().insert(Tenant(Arc::new(tenant)));
+            let base_url = state.config.tenant_base_url(&tenant).into();
+            let row = Arc::new(tenant);
+            req.extensions_mut().insert(Tenant { row, base_url });
             next.run(req).await
         }
         Ok(_) => AppError::NotFound.into_response(),
@@ -100,17 +132,19 @@ async fn serve(
     }
 }
 
-/// Gate in front of every host-scoped route: a tenant host gets its
+/// Gate in front of every tenant route: a realm path (see [`realm`]) gets
+/// its realm tenant; otherwise a tenant host gets its
 /// `subdomain` tenant resolved into a [`Tenant`]; the apex its `apex`
 /// tenant (whose subdomain is 404, so it has exactly one origin). The apex
 /// passes the Telegram webhook on (without a tenant); without an `apex`
 /// tenant it answers `GET /` with a redirect to the system admin portal.
 /// Everything else is 404.
 pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    // Proxies and servers may disagree on which of several `Host`s counts
-    // (RFC 9112 §3.2: such a request is invalid), so none is believed.
-    if req.headers().get_all(header::HOST).iter().nth(1).is_some() {
-        return AppError::BadRequest("more than one Host header".into()).into_response();
+    if let Err(err) = single_host(req.headers()) {
+        return err.into_response();
+    }
+    if let Some(realm) = req.extensions().get::<RealmPath>().cloned() {
+        return resolve_realm(&state, &realm, req, next).await;
     }
     let webhook = req.uri().path() == webhook::PATH;
     match host_kind(&state, req.uri(), req.headers()) {
@@ -138,5 +172,53 @@ pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Nex
             }
         }
         HostKind::Foreign => AppError::NotFound.into_response(),
+    }
+}
+
+/// Proxies and servers may disagree on which of several `Host`s counts
+/// (RFC 9112 §3.2: such a request is invalid), so none is believed.
+fn single_host(headers: &HeaderMap) -> Result<(), AppError> {
+    match headers.get_all(header::HOST).iter().nth(1) {
+        Some(_) => Err(AppError::BadRequest("more than one Host header".into())),
+        None => Ok(()),
+    }
+}
+
+/// A request `realm::strip` took off `/realms/{slug}`: served by that
+/// slug's realm tenant on the request's host, or 404. Only the apex has
+/// realms so far; a tenant host's `/realms/…` is 404 like any unknown path.
+async fn resolve_realm(state: &AppState, realm: &RealmPath, req: Request, next: Next) -> Response {
+    if slug::validate_format(&realm.0).is_err() || req.uri().path() == webhook::PATH {
+        return AppError::NotFound.into_response();
+    }
+    match host_kind(state, req.uri(), req.headers()) {
+        HostKind::Apex => {
+            let filter = Condition::all()
+                .add(tenants::Column::Slug.eq(realm.0.as_str()))
+                .add(tenants::Column::Placement.eq(TenantPlacement::ApexRealm));
+            let tenant = find(state, filter).await;
+            serve(state, tenant, req, next).await
+        }
+        HostKind::Tenant(_) | HostKind::Foreign => AppError::NotFound.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_path_only_for_realms() {
+        use crate::config::test_tenant;
+        let tenant = |placement| Tenant {
+            row: Arc::new(test_tenant("acme", placement, None)),
+            base_url: "".into(),
+        };
+        assert_eq!(
+            tenant(TenantPlacement::ApexRealm).base_path(),
+            "/realms/acme"
+        );
+        assert_eq!(tenant(TenantPlacement::Subdomain).base_path(), "");
+        assert_eq!(tenant(TenantPlacement::Apex).base_path(), "");
     }
 }

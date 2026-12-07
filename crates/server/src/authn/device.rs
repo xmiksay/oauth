@@ -48,7 +48,8 @@ pub async fn on_sign_in(
     user: &users::Model,
 ) -> anyhow::Result<HeaderValue> {
     let config = &ctx.state.config;
-    let presented = cookie::read(ctx.headers, config, Kind::Device).find(|v| well_formed(v));
+    let presented =
+        cookie::read(ctx.headers, config, ctx.tenant, Kind::Device).find(|v| well_formed(v));
     let token = match presented {
         Some(value) => value.to_owned(),
         None => secret::random_token()?,
@@ -128,7 +129,7 @@ pub async fn on_sign_in(
         )
         .await?;
     }
-    cookie::set(config, Kind::Device, &token)
+    cookie::set(config, ctx.tenant, Kind::Device, &token)
 }
 
 #[cfg(test)]

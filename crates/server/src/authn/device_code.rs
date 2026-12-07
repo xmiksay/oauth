@@ -126,7 +126,7 @@ pub async fn enter(
         None => (LoginStage::Password, None),
     };
     let step_up = stage == LoginStage::Mfa;
-    let binding = tx::browser_binding(&headers, &state.config)?;
+    let binding = tx::browser_binding(&headers, &state.config, &tenant)?;
     let id = tx::create(
         conn,
         tx::NewTx {
@@ -143,7 +143,12 @@ pub async fn enter(
     let base = state.config.tenant_base_url(&tenant);
     Ok(Outcome::Redirect {
         url: format!("{base}/login?tx={id}"),
-        cookies: vec![cookie::set(&state.config, Kind::TxBinding, &binding)?],
+        cookies: vec![cookie::set(
+            &state.config,
+            &tenant,
+            Kind::TxBinding,
+            &binding,
+        )?],
     })
 }
 

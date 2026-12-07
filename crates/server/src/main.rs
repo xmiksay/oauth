@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand};
+use entity::enums::TenantPlacement;
 use oauth_server::{
     bootstrap::{self, TenantOptions, provisioning},
     build_info,
     config::Config,
-    db, provision,
+    db, directory, provision,
     serve::{self, LogTarget},
     telegram,
 };
@@ -49,6 +50,10 @@ enum Command {
         /// Display name of a newly created --tenant (default: its slug).
         #[arg(long, requires = "tenant")]
         tenant_name: Option<String>,
+        /// Placement of a newly created --tenant: `subdomain` (default,
+        /// `{slug}.{apex}`) or `apex_realm` (`{apex}/realms/{slug}`).
+        #[arg(long, requires = "tenant", value_parser = parse_placement)]
+        tenant_placement: Option<TenantPlacement>,
         /// client_id of a confidential app holding a management API role
         /// (client credentials); its secret is printed when it is created.
         #[arg(long)]
@@ -94,6 +99,11 @@ enum TelegramCommand {
     SetWebhook,
 }
 
+/// `--tenant-placement`: the placements a tenant can be created with.
+fn parse_placement(raw: &str) -> Result<TenantPlacement, String> {
+    directory::parse_placement(raw).map_err(|err| err.to_string())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -109,6 +119,7 @@ async fn main() -> anyhow::Result<()> {
             reset_password,
             tenant,
             tenant_name,
+            tenant_placement,
             provisioning_app,
             provisioning_role,
             rotate_secret,
@@ -129,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
                 tenant: tenant.map(|slug| TenantOptions {
                     slug,
                     display_name: tenant_name,
+                    placement: tenant_placement,
                 }),
                 provisioning: provisioning_app.map(|client_id| provisioning::Options {
                     client_id,
@@ -220,6 +232,14 @@ mod tests {
         ]);
         assert!(ok.is_ok());
         assert!(Cli::try_parse_from(["oauth", "apply", "-f", "t.yaml", "--dry-run"]).is_ok());
+        let placed = ["oauth", "bootstrap", "--admin-email", "a@b.c"];
+        let realm = ["--tenant", "acme", "--tenant-placement", "apex_realm"];
+        assert!(Cli::try_parse_from(placed.iter().chain(&realm)).is_ok());
+        let apex = ["--tenant", "acme", "--tenant-placement", "apex"];
+        assert!(Cli::try_parse_from(placed.iter().chain(&apex)).is_err());
+        // Only for a --tenant (the system tenant is always on its subdomain).
+        let alone = ["--tenant-placement", "subdomain"];
+        assert!(Cli::try_parse_from(placed.iter().chain(&alone)).is_err());
         let json = ["oauth", "bootstrap", "--admin-email", "a@b.c", "--output"];
         assert!(Cli::try_parse_from(json.iter().chain(&["json"])).is_ok());
         assert!(Cli::try_parse_from(json.iter().chain(&["yaml"])).is_err());

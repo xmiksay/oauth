@@ -190,7 +190,7 @@ async fn to_login(
     {
         return Ok(AuthnError::RateLimited { retry_after }.into_response());
     }
-    let binding = tx::browser_binding(env.headers, &state.config)?;
+    let binding = tx::browser_binding(env.headers, &state.config, tenant)?;
     let id = tx::create(
         &state.db,
         tx::NewTx {
@@ -206,7 +206,7 @@ async fn to_login(
     .await?;
     let url = format!("{}/login?tx={id}", state.config.tenant_base_url(tenant));
     let mut response = redirect::found(&url);
-    let set = cookie::set(&state.config, Kind::TxBinding, &binding)?;
+    let set = cookie::set(&state.config, tenant, Kind::TxBinding, &binding)?;
     response.headers_mut().append(header::SET_COOKIE, set);
     Ok(response)
 }

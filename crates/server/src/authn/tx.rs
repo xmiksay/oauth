@@ -4,7 +4,7 @@
 use anyhow::Context;
 use axum::http::HeaderMap;
 use chrono::Duration;
-use entity::{StringList, enums::LoginStage, login_transactions, sessions, users};
+use entity::{StringList, enums::LoginStage, login_transactions, sessions, tenants, users};
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, sea_query::Expr,
 };
@@ -62,8 +62,12 @@ pub async fn create(conn: &impl ConnectionTrait, new: NewTx<'_>) -> anyhow::Resu
 
 /// The value of the browser's transaction-binding cookie, or a new one.
 /// Reusing the existing binding keeps parallel tabs working.
-pub fn browser_binding(headers: &HeaderMap, config: &Config) -> anyhow::Result<String> {
-    match cookie::read(headers, config, Kind::TxBinding).find(|v| v.len() == 43) {
+pub fn browser_binding(
+    headers: &HeaderMap,
+    config: &Config,
+    tenant: &tenants::Model,
+) -> anyhow::Result<String> {
+    match cookie::read(headers, config, tenant, Kind::TxBinding).find(|v| v.len() == 43) {
         Some(existing) => Ok(existing.to_owned()),
         None => secret::random_token(),
     }
@@ -94,9 +98,10 @@ pub async fn load(ctx: &Ctx<'_>, raw_id: &str) -> AuthnResult<LoadedTx> {
 }
 
 pub(super) fn bound_to(ctx: &Ctx<'_>, binding_hash: &[u8]) -> bool {
-    cookie::read(ctx.headers, &ctx.state.config, Kind::TxBinding).fold(false, |found, value| {
-        secret::ct_eq(&secret::hash(value), binding_hash) | found
-    })
+    cookie::read(ctx.headers, &ctx.state.config, ctx.tenant, Kind::TxBinding)
+        .fold(false, |found, value| {
+            secret::ct_eq(&secret::hash(value), binding_hash) | found
+        })
 }
 
 /// Loads a transaction that must be at `stage`.

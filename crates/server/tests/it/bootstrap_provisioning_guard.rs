@@ -29,6 +29,7 @@ fn opts_with(role: provisioning::Role, adopt: bool, rotate: bool) -> Options {
         tenant: Some(TenantOptions {
             slug: "contoso".into(),
             display_name: None,
+            placement: None,
         }),
         provisioning: Some(provisioning::Options {
             client_id: "audit-export".into(),

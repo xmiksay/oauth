@@ -141,7 +141,7 @@ pub async fn from_cookie(
 ) -> anyhow::Result<Option<sessions::Model>> {
     let tenant_id = tenant.id;
     let now = chrono::Utc::now().fixed_offset();
-    for token in cookie::read(headers, config, Kind::Session) {
+    for token in cookie::read(headers, config, tenant, Kind::Session) {
         let found = sessions::Entity::find()
             .filter(sessions::Column::TenantId.eq(tenant_id))
             .filter(sessions::Column::TokenHash.eq(secret::hash(token)))

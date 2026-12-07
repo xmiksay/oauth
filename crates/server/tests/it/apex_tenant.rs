@@ -326,7 +326,7 @@ async fn the_spa_is_told_its_tenant() {
         let req = Request::get(&uri).body(Body::empty()).unwrap();
         let (status, headers, body) = send(&app, req).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
-        let meta = format!(r#"<meta name="oauth-tenant" content="{slug}" /></head>"#);
+        let meta = format!(r#"<meta name="oauth-tenant" content="{slug}" />"#);
         assert!(body.contains(&meta), "{uri}: {body}");
         assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "{uri}");
     }

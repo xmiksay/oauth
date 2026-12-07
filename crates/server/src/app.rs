@@ -13,6 +13,7 @@ use axum::{
 use sea_orm::DatabaseConnection;
 use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
+use tower::ServiceExt;
 use tower_http::trace::{DefaultOnFailure, TraceLayer};
 use tracing::{Level, Span};
 
@@ -91,8 +92,8 @@ fn request_span(req: &Request) -> Span {
 
 pub fn router(state: AppState, web_dist: &Path) -> Router {
     let [frame, csp, referrer] = headers::security_layers();
-    // Everything but the probes is scoped to a tenant host (probes hit the
-    // pod IP, so they must answer on any host).
+    // Everything but the probes is scoped to a tenant (probes hit the pod
+    // IP, so they must answer on any host).
     let tenant_scoped = Router::new()
         .merge(oidc::router(state.clone()))
         .merge(authn::router(state.clone()))
@@ -103,8 +104,9 @@ pub fn router(state: AppState, web_dist: &Path) -> Router {
             state.clone(),
             tenancy::resolve_host,
         ));
-    Router::new()
-        .merge(health::router())
+    let probes = health::router().route_layer(middleware::from_fn(tenancy::realm::outside_realms));
+    let app = Router::new()
+        .merge(probes)
         .merge(tenant_scoped)
         // `layer` (not `route_layer`) so fallback traffic is counted too; axum
         // applies it per route, so `MatchedPath` is still visible inside.
@@ -120,5 +122,8 @@ pub fn router(state: AppState, web_dist: &Path) -> Router {
         .layer(frame)
         .layer(csp)
         .layer(referrer)
-        .with_state(state)
+        .with_state(state);
+    // Realm paths are rewritten before routing (`tenancy::realm`); the
+    // outer router only hands every request to the rewritten one.
+    Router::new().fallback_service(app.map_request(tenancy::realm::strip))
 }

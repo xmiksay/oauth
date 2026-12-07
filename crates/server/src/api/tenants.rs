@@ -45,7 +45,9 @@ pub fn view(config: &Config, t: &tenants::Model) -> Value {
     json!({
         "id": t.id,
         "slug": t.slug,
-        "origin": config.tenant_base_url(t),
+        "placement": t.placement.to_value(),
+        "origin": config.tenant_origin(t),
+        "base_url": config.tenant_base_url(t),
         "display_name": t.display_name,
         "is_system": t.is_system,
         "disabled": t.disabled,
@@ -124,6 +126,8 @@ pub struct CreateTenant {
     display_name: String,
     admin_email: String,
     admin_display_name: Option<String>,
+    /// `subdomain` (default) or `apex_realm`; fixed once created.
+    placement: Option<String>,
 }
 
 /// Creates the tenant (keys, built-in apps) and its first Global Admin with
@@ -135,6 +139,10 @@ pub async fn create(
 ) -> AppResult<Response> {
     // Validate before the slow key generation.
     slug::validate(&body.slug, &state.config.system_tenant_slug)?;
+    let placement = match body.placement.as_deref() {
+        Some(raw) => directory::parse_placement(raw)?,
+        None => TenantPlacement::Subdomain,
+    };
     directory::ensure_slug_not_retired(&state.db, &body.slug).await?;
     display_name(&body.display_name, "tenant")?;
     let email = normalize_email(&body.admin_email)?;
@@ -151,7 +159,7 @@ pub async fn create(
         slug: &body.slug,
         display_name: &body.display_name,
     };
-    let tenant = directory::insert_tenant(&txn, &state.config, new, &keys).await?;
+    let tenant = directory::insert_tenant(&txn, &state.config, new, placement, &keys).await?;
     let admin = directory::create_user(
         &txn,
         tenant.id,
@@ -166,7 +174,11 @@ pub async fn create(
     )
     .await?;
     directory::assign_directory_role(&txn, tenant.id, admin.id, DirectoryRole::GlobalAdmin).await?;
-    let details = json!({ "slug": tenant.slug, "admin_user_id": admin.id });
+    let details = json!({
+        "slug": tenant.slug,
+        "placement": tenant.placement.to_value(),
+        "admin_user_id": admin.id,
+    });
     caller
         .audit(
             &txn,

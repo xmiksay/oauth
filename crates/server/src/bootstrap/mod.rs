@@ -8,7 +8,10 @@ mod render;
 pub mod takeover;
 
 use anyhow::Context;
-use entity::{enums::DirectoryRole, tenants, users};
+use entity::{
+    enums::{DirectoryRole, TenantPlacement},
+    tenants, users,
+};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -39,6 +42,9 @@ pub struct TenantOptions {
     pub slug: String,
     /// For a newly created tenant; default: the slug.
     pub display_name: Option<String>,
+    /// Placement of a newly created tenant (default `subdomain`); an
+    /// existing tenant placed otherwise is refused (placements are fixed).
+    pub placement: Option<TenantPlacement>,
 }
 
 /// A freshly issued password or client secret. `Debug` is redacted so the
@@ -183,8 +189,18 @@ async fn ensure_tenant(
         });
     };
     if let Some(tenant) = directory::find_tenant_by_slug(txn, &wanted.slug).await? {
+        if let Some(placement) = wanted.placement
+            && placement != tenant.placement
+        {
+            anyhow::bail!(
+                "tenant `{}` is placed {:?}, not {placement:?}; a placement can't be changed",
+                tenant.slug,
+                tenant.placement
+            );
+        }
         return Ok((tenant, false));
     }
+    let placement = wanted.placement.unwrap_or(TenantPlacement::Subdomain);
     let name = wanted.display_name.as_deref().unwrap_or(&wanted.slug);
     let new = NewTenant {
         slug: &wanted.slug,
@@ -192,7 +208,7 @@ async fn ensure_tenant(
     };
     // Key generation under the bootstrap lock: acceptable for a one-shot CLI.
     let keys = directory::generate_tenant_keys().await?;
-    let tenant = directory::insert_tenant(txn, config, new, &keys).await?;
+    let tenant = directory::insert_tenant(txn, config, new, placement, &keys).await?;
     // Like `POST /api/v1/tenants`, but in the new tenant's own log: there
     // may be no system tenant to record it in.
     audit::record(
