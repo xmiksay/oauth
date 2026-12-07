@@ -80,11 +80,10 @@ async fn index_page(index: Arc<Path>, req: Request) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     let tenant = req.extensions().get::<Tenant>();
-    let base_path = tenant.map(Tenant::base_path).unwrap_or_default();
     let page = tenant.map(|t| PageTenant {
         slug: &t.slug,
         base_url: t.base_url(),
-        base_path: &base_path,
+        base_path: t.base_path(),
     });
     let html = with_metas(&html, page.as_ref());
     // The tenant differs per host, and a new build must reach users at once.

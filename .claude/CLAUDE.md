@@ -193,8 +193,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   `Config::tenant_base_url` (= `issuer`; origin + `/realms/{slug}` for realm
   placements) for the issuer and every URL handed out (SPA pages, email links,
   built-in / federation redirect URIs, device verification URI), `tenant_origin`
-  for the CSRF / CORS / WebAuthn origin, `tenant_rp_id` for the RP ID
-  (`config::address` is the one derivation; `system_tenant_base_url` for the
+  for the CSRF / CORS / WebAuthn origin, `tenant_rp_id` for the RP ID,
+  `tenant_base_path` for the base URL's path (`config::address` is the one derivation; `system_tenant_base_url` for the
   always-`subdomain` system tenant). `apex_slot` / `custom_slot` are set
   wherever `placement` is written (`TenantPlacement::apex_slot` /
   `custom_slot`). The SPA learns its tenant and base URL from the
@@ -429,8 +429,10 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   (`__Host-oauth_sid_{slug}`, …); always build / read cookies through
   `authn::cookie` with the tenant. The login API / logout POST
   CSRF check wants `Origin` = the tenant's origin (a realm tenant's = its
-  host's). Realm tenants share the passkey RP ID and `sessionStorage` of their
-  host (accepted, [docs/deploy.md](../docs/deploy.md#realm-tenants-isolation));
+  host's), which stops other origins but not one realm tenant's page acting
+  on another. Realm tenants share the passkey RP ID and the origin of their
+  host (`sessionStorage`; same-origin script passes another realm's CSRF check
+  with its cookie attached — accepted, [docs/deploy.md](../docs/deploy.md#realm-tenants-isolation));
   host placement is the strong-isolation option.
 - CORS (`cors`, [cors.md](../docs/cors.md)) only on discovery,
   JWKS, token, revoke and userinfo — never on the login / management APIs.

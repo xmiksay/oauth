@@ -12,7 +12,7 @@ use entity::{
     enums::{DirectoryRole, TenantPlacement},
     tenants, users,
 };
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::{ActiveEnum, DatabaseConnection, DatabaseTransaction};
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -220,7 +220,7 @@ async fn ensure_tenant(
             target: Some(Target::Tenant(tenant.id)),
             outcome: entity::enums::Outcome::Success,
             ip: None,
-            details: json!({ "slug": tenant.slug }),
+            details: json!({ "slug": tenant.slug, "placement": tenant.placement.to_value() }),
         },
     )
     .await?;

@@ -27,7 +27,7 @@ use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
 
 use crate::{
     app::AppState,
-    config::{HostKind, REALMS_PREFIX},
+    config::HostKind,
     directory::{self, slug},
     error::AppError,
     oidc::redirect,
@@ -45,6 +45,7 @@ pub use realm::RealmPath;
 pub struct Tenant {
     row: Arc<tenants::Model>,
     base_url: Arc<str>,
+    base_path: Arc<str>,
 }
 
 impl Tenant {
@@ -53,14 +54,10 @@ impl Tenant {
         &self.base_url
     }
 
-    /// Path prefix the tenant's routes are served under: `/realms/{slug}`
-    /// for a realm tenant, empty otherwise.
-    pub fn base_path(&self) -> String {
-        if self.row.placement.is_realm() {
-            format!("{REALMS_PREFIX}{}", self.row.slug)
-        } else {
-            String::new()
-        }
+    /// Path of the base URL (`Config::tenant_base_path`), which the
+    /// tenant's routes are served under: `/realms/{slug}` or empty.
+    pub fn base_path(&self) -> &str {
+        &self.base_path
     }
 }
 
@@ -123,8 +120,14 @@ async fn serve(
     match tenant {
         Ok(Some(tenant)) if servable(state, &tenant) => {
             let base_url = state.config.tenant_base_url(&tenant).into();
+            let base_path = state.config.tenant_base_path(&tenant).into();
             let row = Arc::new(tenant);
-            req.extensions_mut().insert(Tenant { row, base_url });
+            let tenant = Tenant {
+                row,
+                base_url,
+                base_path,
+            };
+            req.extensions_mut().insert(tenant);
             next.run(req).await
         }
         Ok(_) => AppError::NotFound.into_response(),
@@ -200,25 +203,5 @@ async fn resolve_realm(state: &AppState, realm: &RealmPath, req: Request, next: 
             serve(state, tenant, req, next).await
         }
         HostKind::Tenant(_) | HostKind::Foreign => AppError::NotFound.into_response(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base_path_only_for_realms() {
-        use crate::config::test_tenant;
-        let tenant = |placement| Tenant {
-            row: Arc::new(test_tenant("acme", placement, None)),
-            base_url: "".into(),
-        };
-        assert_eq!(
-            tenant(TenantPlacement::ApexRealm).base_path(),
-            "/realms/acme"
-        );
-        assert_eq!(tenant(TenantPlacement::Subdomain).base_path(), "");
-        assert_eq!(tenant(TenantPlacement::Apex).base_path(), "");
     }
 }

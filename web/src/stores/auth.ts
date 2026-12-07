@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from 'vue'
 import type { User, UserManager } from 'oidc-client-ts'
 import { createUserManager, type SpaArea } from '@/auth/oidc'
 import type { DirectoryRole, Me } from '@/api/types'
-import { routePath } from '@/lib/base'
+import { routePath, tenantBaseUrl } from '@/lib/base'
 
 interface ReturnState {
   returnTo?: string
@@ -22,7 +22,7 @@ export class SignInRequired extends Error {
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  // The tenant is the page's host (`stores/tenant`), fixed for the page's lifetime.
+  // The tenant is the page's base URL (`lib/base`), fixed for the page's lifetime.
   const area = ref<SpaArea | null>(null)
   const user = shallowRef<User | null>(null)
   const me = ref<Me | null>(null)
@@ -182,7 +182,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function guardKey(): string {
-    return `oauth.reauth:${area.value}`
+    // Realm tenants share one origin, hence one sessionStorage: key the guard per tenant.
+    return `oauth.reauth:${tenantBaseUrl()}:${area.value}`
   }
 
   function setMe(detail: Me | null) {

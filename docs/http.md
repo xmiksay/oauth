@@ -77,9 +77,11 @@ Realm tenants share their host's browser origin. What separates them: per-tenant
 names (`__Host-oauth_sid_{slug}`, `__Host-oauth_tx_{slug}`, `__Host-oauth_dev_{slug}`; host
 tenants keep the plain names — [authn.md](authn.md#sessions--csrf)), every session /
 transaction / token lookup filtered by the tenant, issuer-checked tokens, and the strict CSP
-below. What they share, accepted and documented
-([deploy.md](deploy.md#realm-tenants-isolation)): the passkey RP ID and the origin's
-`sessionStorage`. The CSRF check stays `Origin` = the tenant's origin (= the host's).
+below. The CSRF check stays `Origin` = the tenant's origin (= the host's), so it stops other
+origins but not one realm tenant's page acting on another. What they share, accepted and
+documented ([deploy.md](deploy.md#realm-tenants-isolation)): the passkey RP ID and the origin
+itself — `sessionStorage`, and the reach of same-origin script, which passes another realm
+tenant's CSRF check with that tenant's session cookie attached.
 
 ## Security headers
 

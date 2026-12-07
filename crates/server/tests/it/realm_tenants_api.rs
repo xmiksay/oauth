@@ -2,11 +2,12 @@
 //! afterwards) and bootstrap's `--tenant-placement`.
 
 use axum::http::{Method, StatusCode};
-use entity::enums::TenantPlacement;
+use entity::{audit_events, enums::TenantPlacement};
 use oauth_server::{
     bootstrap::{self, TenantOptions},
     directory,
 };
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{Value, json};
 
 use crate::common::{
@@ -120,6 +121,17 @@ async fn bootstrap_creates_a_realm_tenant() {
         .unwrap()
         .unwrap();
     assert_eq!(acme.placement, TenantPlacement::ApexRealm);
+    let created = audit_events::Entity::find()
+        .filter(audit_events::Column::TenantId.eq(acme.id))
+        .filter(audit_events::Column::EventType.eq("tenant.create"))
+        .one(&f.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        created.details,
+        json!({ "slug": "acme", "placement": "apex_realm" })
+    );
     let (status, _) =
         common::get(&f.app, &realm("acme", "/.well-known/openid-configuration")).await;
     assert_eq!(status, StatusCode::OK);

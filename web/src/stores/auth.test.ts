@@ -171,6 +171,29 @@ describe('auth store', () => {
     expect(auth.fatal).toBeNull()
   })
 
+  it('keys the re-auth loop guard per tenant: realms share sessionStorage', async () => {
+    const base = document.createElement('meta')
+    base.name = 'oauth-tenant-base'
+    document.head.append(base)
+    try {
+      base.content = `${location.origin}/realms/a`
+      const a = useAuthStore()
+      await a.ensureSignedIn('admin', '/')
+      await a.reauthenticate()
+      expect(a.fatal).toBeNull()
+      // Another realm's page within the guard window: its first re-auth still redirects.
+      setActivePinia(createPinia())
+      base.content = `${location.origin}/realms/b`
+      const b = useAuthStore()
+      await b.ensureSignedIn('admin', '/')
+      await b.reauthenticate()
+      expect(b.fatal).toBeNull()
+      expect(manager().signinRedirect).toHaveBeenCalledTimes(2) // initial + re-auth
+    } finally {
+      base.remove()
+    }
+  })
+
   it('a forced re-auth joining a guarded one still redirects', async () => {
     const auth = useAuthStore()
     await auth.ensureSignedIn('admin', '/')

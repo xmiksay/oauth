@@ -45,10 +45,16 @@ impl PublicUrl {
         slug: &str,
     ) -> String {
         let origin = self.origin_of(&self.tenant_host(placement, custom_host, slug));
+        format!("{origin}{}", Self::tenant_base_path(placement, slug))
+    }
+
+    /// Path of a tenant's [`Self::tenant_base_url`]: `/realms/{slug}` for a
+    /// realm placement, empty otherwise. Its routes are served under it.
+    pub fn tenant_base_path(placement: TenantPlacement, slug: &str) -> String {
         if placement.is_realm() {
-            format!("{origin}{REALMS_PREFIX}{slug}")
+            format!("{REALMS_PREFIX}{slug}")
         } else {
-            origin
+            String::new()
         }
     }
 }
@@ -119,7 +125,12 @@ mod tests {
                     base,
                     "{raw} {placement:?}"
                 );
-                assert!(base.starts_with(&u.origin_of(&host)), "{raw} {placement:?}");
+                let path = PublicUrl::tenant_base_path(placement, "acme");
+                assert_eq!(
+                    base,
+                    format!("{}{path}", u.origin_of(&host)),
+                    "{raw} {placement:?}"
+                );
             }
         }
     }

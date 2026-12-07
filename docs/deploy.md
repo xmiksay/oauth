@@ -171,9 +171,11 @@ redirect) share the apex. The placement is fixed at creation.
 tenants.** All realm tenants of a host share one browser origin. The server
 keeps them apart where it can — per-tenant cookie names
 (`__Host-oauth_sid_{slug}`, …), every lookup filtered by tenant, tokens
-bound to their issuer, the CSRF `Origin` check, the strict CSP on every
-response ([http.md](http.md#realm-tenants)) — but two things are shared by
-design and accepted:
+bound to their issuer, the strict CSP on every response
+([http.md](http.md#realm-tenants)). The CSRF `Origin` check is no
+separation between them: every realm tenant of a host has the same origin,
+so it only stops other origins. Two things are shared by design and
+accepted:
 
 - **Passkey RP ID.** The RP ID is the host, so the passkeys of every realm
   tenant on it (and of the apex tenant) belong to the same RP: the
@@ -181,10 +183,15 @@ design and accepted:
   host. Verification stays per tenant (a passkey registered in one realm is
   unknown to the others), so this leaks account names to the device's
   user, not access ([passkeys.md](passkeys.md)).
-- **`sessionStorage`.** The SPA keeps its tokens in `sessionStorage`, which
-  is per origin: an XSS on one realm tenant's page could read another realm
-  tenant's SPA tokens in the same tab. The CSP forbids inline and foreign
-  script, so this needs a bug that bypasses it.
+- **The origin itself.** Same-origin script on one realm tenant's page
+  reaches the others: it can read their SPA tokens from `sessionStorage`
+  (per origin, so shared in the tab), and its requests to another realm
+  tenant pass that tenant's CSRF check and carry its HttpOnly session
+  cookie (`__Host-oauth_sid_{slug}` is host-only, not path-scoped) — so it
+  can use another realm's cookie session (login API, `prompt=none`
+  authorize), not just its tokens. An XSS on one realm tenant is therefore
+  an XSS on every realm tenant of the host. The CSP forbids inline and
+  foreign script, so this needs a bug that bypasses it.
 
 Tenants that need strong isolation from each other (separate cookie jar,
 storage and passkey RP) belong on their own host: the `subdomain` (or, from

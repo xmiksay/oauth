@@ -155,6 +155,11 @@ impl Config {
             .tenant_base_url(tenant.placement, tenant.host.as_deref(), &tenant.slug)
     }
 
+    /// Path of [`Self::tenant_base_url`] (`/realms/{slug}` or empty).
+    pub fn tenant_base_path(&self, tenant: &tenants::Model) -> String {
+        PublicUrl::tenant_base_path(tenant.placement, &tenant.slug)
+    }
+
     /// OIDC issuer of a tenant (= its base URL).
     pub fn issuer(&self, tenant: &tenants::Model) -> String {
         self.tenant_base_url(tenant)
@@ -278,6 +283,8 @@ mod tests {
             assert_eq!(cfg.issuer(&t), issuer, "{placement:?}");
             assert_eq!(cfg.tenant_rp_id(&t), rp_id, "{placement:?}");
             assert_eq!(cfg.tenant_host(&t), rp_id, "{placement:?}");
+            let path = issuer.strip_prefix(origin).unwrap();
+            assert_eq!(cfg.tenant_base_path(&t), path, "{placement:?}");
         }
     }
 
