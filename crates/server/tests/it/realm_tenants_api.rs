@@ -60,7 +60,7 @@ async fn the_tenants_api_creates_realm_tenants() {
     assert_eq!(out["tenant"]["base_url"], at("globex", ""));
     assert_eq!(out["tenant"]["origin"], at("globex", ""));
 
-    // `apex` only comes from APEX_TENANT; custom hosts aren't served yet.
+    // `apex` only comes from APEX_TENANT; custom placements need a host.
     for (slug, placement) in [
         ("p1", "apex"),
         ("p2", "custom"),
@@ -104,6 +104,7 @@ fn opts(placement: Option<TenantPlacement>) -> bootstrap::Options {
             slug: "acme".into(),
             display_name: None,
             placement,
+            host: None,
         }),
         ..Default::default()
     }
@@ -130,7 +131,7 @@ async fn bootstrap_creates_a_realm_tenant() {
         .unwrap();
     assert_eq!(
         created.details,
-        json!({ "slug": "acme", "placement": "apex_realm" })
+        json!({ "slug": "acme", "placement": "apex_realm", "host": null })
     );
     let (status, _) =
         common::get(&f.app, &realm("acme", "/.well-known/openid-configuration")).await;

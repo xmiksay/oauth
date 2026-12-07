@@ -110,6 +110,7 @@ async fn bootstrap_does_not_create_a_tenant_on_a_retired_slug() {
             slug: "oldsys".into(),
             display_name: None,
             placement: None,
+            host: None,
         }),
         ..Options::default()
     };

@@ -51,9 +51,15 @@ enum Command {
         #[arg(long, requires = "tenant")]
         tenant_name: Option<String>,
         /// Placement of a newly created --tenant: `subdomain` (default,
-        /// `{slug}.{apex}`) or `apex_realm` (`{apex}/realms/{slug}`).
+        /// `{slug}.{apex}`), `apex_realm` (`{apex}/realms/{slug}`), `custom`
+        /// (the root of --tenant-host) or `custom_realm`
+        /// (`{tenant-host}/realms/{slug}`).
         #[arg(long, requires = "tenant", value_parser = parse_placement)]
         tenant_placement: Option<TenantPlacement>,
+        /// Custom host (DNS name, no port) of a newly created `custom` /
+        /// `custom_realm` --tenant.
+        #[arg(long, requires = "tenant_placement")]
+        tenant_host: Option<String>,
         /// client_id of a confidential app holding a management API role
         /// (client credentials); its secret is printed when it is created.
         #[arg(long)]
@@ -120,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
             tenant,
             tenant_name,
             tenant_placement,
+            tenant_host,
             provisioning_app,
             provisioning_role,
             rotate_secret,
@@ -141,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
                     slug,
                     display_name: tenant_name,
                     placement: tenant_placement,
+                    host: tenant_host,
                 }),
                 provisioning: provisioning_app.map(|client_id| provisioning::Options {
                     client_id,
@@ -240,6 +248,18 @@ mod tests {
         // Only for a --tenant (the system tenant is always on its subdomain).
         let alone = ["--tenant-placement", "subdomain"];
         assert!(Cli::try_parse_from(placed.iter().chain(&alone)).is_err());
+        let custom = [
+            "--tenant",
+            "acme",
+            "--tenant-placement",
+            "custom",
+            "--tenant-host",
+            "login.acme.test",
+        ];
+        assert!(Cli::try_parse_from(placed.iter().chain(&custom)).is_ok());
+        // A host comes with its placement.
+        let hostless = ["--tenant", "acme", "--tenant-host", "login.acme.test"];
+        assert!(Cli::try_parse_from(placed.iter().chain(&hostless)).is_err());
         let json = ["oauth", "bootstrap", "--admin-email", "a@b.c", "--output"];
         assert!(Cli::try_parse_from(json.iter().chain(&["json"])).is_ok());
         assert!(Cli::try_parse_from(json.iter().chain(&["yaml"])).is_err());

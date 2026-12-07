@@ -23,6 +23,7 @@ fn provisioning_opts(tenant: &str, role: provisioning::Role, rotate: bool) -> Op
             slug: tenant.into(),
             display_name: None,
             placement: None,
+            host: None,
         }),
         provisioning: Some(provisioning::Options {
             client_id: "ci".into(),
@@ -284,6 +285,7 @@ async fn bootstrap_creates_a_regular_tenant_with_its_admin() {
             slug: tenant.into(),
             display_name: Some("Acme Inc.".into()),
             placement: None,
+            host: None,
         }),
         ..Default::default()
     };

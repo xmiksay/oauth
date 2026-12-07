@@ -2,6 +2,7 @@
 //! over a connection or transaction. HTTP handlers (`api`) map
 //! [`DirectoryError`] into [`AppError`].
 
+mod address;
 mod apex_tenant;
 pub mod builtin_apps;
 pub mod nesting;
@@ -14,6 +15,7 @@ mod users;
 
 use crate::error::AppError;
 
+pub use address::{CREATABLE_PLACEMENTS, TenantAddress, parse_placement};
 pub use apex_tenant::adopt as adopt_apex_tenant;
 
 pub use retired_slugs::{
@@ -22,9 +24,8 @@ pub use retired_slugs::{
 pub use system_tenant::{SlugOutcome, Via as SlugVia, reconcile_slug as reconcile_system_slug};
 pub(crate) use tenants::create_system_tenant;
 pub use tenants::{
-    CREATABLE_PLACEMENTS, NewTenant, TenantKeys, create_tenant, create_tenant_placed,
-    find_system_tenant, find_tenant_by_slug, generate_tenant_keys, insert_tenant,
-    invalid_enabled_slugs, parse_placement,
+    NewTenant, TenantKeys, create_tenant, create_tenant_placed, find_system_tenant,
+    find_tenant_by_slug, generate_tenant_keys, insert_tenant, invalid_enabled_slugs,
 };
 pub use users::{
     NewUser, assign_directory_role, create_user, delete_user, find_user_by_email, normalize_email,
@@ -38,6 +39,8 @@ pub enum DirectoryError {
     Invalid(String),
     #[error("tenant slug `{0}` is already taken")]
     SlugTaken(String),
+    #[error("host `{0}` already has a custom root tenant")]
+    HostTaken(String),
     #[error("a user with email `{0}` already exists in this tenant")]
     EmailTaken(String),
     #[error("not found")]
@@ -50,9 +53,9 @@ impl From<DirectoryError> for AppError {
     fn from(err: DirectoryError) -> Self {
         match err {
             DirectoryError::Invalid(msg) => Self::BadRequest(msg),
-            DirectoryError::SlugTaken(_) | DirectoryError::EmailTaken(_) => {
-                Self::Conflict(err.to_string())
-            }
+            DirectoryError::SlugTaken(_)
+            | DirectoryError::HostTaken(_)
+            | DirectoryError::EmailTaken(_) => Self::Conflict(err.to_string()),
             DirectoryError::NotFound => Self::NotFound,
             DirectoryError::Internal(err) => Self::Internal(err),
         }

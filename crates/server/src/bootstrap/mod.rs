@@ -6,21 +6,20 @@ mod json;
 pub mod provisioning;
 mod render;
 pub mod takeover;
+mod tenant;
 
 use anyhow::Context;
 use entity::{
     enums::{DirectoryRole, TenantPlacement},
     tenants, users,
 };
-use sea_orm::{ActiveEnum, DatabaseConnection, DatabaseTransaction};
-use serde_json::json;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use zeroize::Zeroizing;
 
 use crate::{
-    audit::{self, Actor, EventType, Target},
     config::Config,
     db,
-    directory::{self, NewTenant, NewUser, SlugOutcome, SlugVia, builtin_apps, password},
+    directory::{self, NewUser, SlugOutcome, SlugVia, builtin_apps, password},
 };
 
 const DEFAULT_DISPLAY_NAME: &str = "Administrator";
@@ -45,6 +44,9 @@ pub struct TenantOptions {
     /// Placement of a newly created tenant (default `subdomain`); an
     /// existing tenant placed otherwise is refused (placements are fixed).
     pub placement: Option<TenantPlacement>,
+    /// Custom host of a newly created `custom` / `custom_realm` tenant; an
+    /// existing tenant on another host is refused likewise.
+    pub host: Option<String>,
 }
 
 /// A freshly issued password or client secret. `Debug` is redacted so the
@@ -157,7 +159,7 @@ pub async fn run(
         }
         SlugOutcome::Unchanged => None,
     };
-    let (tenant, tenant_created) = ensure_tenant(&txn, config, opts.tenant.as_ref()).await?;
+    let (tenant, tenant_created) = tenant::ensure(&txn, config, opts.tenant.as_ref()).await?;
     let admin = match &opts.admin_email {
         Some(email) => Some(ensure_admin(&txn, config, &tenant, email, opts).await?),
         None => None,
@@ -175,56 +177,6 @@ pub async fn run(
         admin,
         provisioning,
     })
-}
-
-async fn ensure_tenant(
-    txn: &DatabaseTransaction,
-    config: &Config,
-    wanted: Option<&TenantOptions>,
-) -> anyhow::Result<(tenants::Model, bool)> {
-    let Some(wanted) = wanted else {
-        return Ok(match directory::find_system_tenant(txn).await? {
-            Some(tenant) => (tenant, false),
-            None => (directory::create_system_tenant(txn, config).await?, true),
-        });
-    };
-    if let Some(tenant) = directory::find_tenant_by_slug(txn, &wanted.slug).await? {
-        if let Some(placement) = wanted.placement
-            && placement != tenant.placement
-        {
-            anyhow::bail!(
-                "tenant `{}` is placed {:?}, not {placement:?}; a placement can't be changed",
-                tenant.slug,
-                tenant.placement
-            );
-        }
-        return Ok((tenant, false));
-    }
-    let placement = wanted.placement.unwrap_or(TenantPlacement::Subdomain);
-    let name = wanted.display_name.as_deref().unwrap_or(&wanted.slug);
-    let new = NewTenant {
-        slug: &wanted.slug,
-        display_name: name,
-    };
-    // Key generation under the bootstrap lock: acceptable for a one-shot CLI.
-    let keys = directory::generate_tenant_keys().await?;
-    let tenant = directory::insert_tenant(txn, config, new, placement, &keys).await?;
-    // Like `POST /api/v1/tenants`, but in the new tenant's own log: there
-    // may be no system tenant to record it in.
-    audit::record(
-        txn,
-        audit::Event {
-            tenant_id: tenant.id,
-            actor: Actor::System,
-            event_type: EventType::TenantCreate,
-            target: Some(Target::Tenant(tenant.id)),
-            outcome: entity::enums::Outcome::Success,
-            ip: None,
-            details: json!({ "slug": tenant.slug, "placement": tenant.placement.to_value() }),
-        },
-    )
-    .await?;
-    Ok((tenant, true))
 }
 
 async fn ensure_admin(

@@ -6,6 +6,7 @@ use std::fmt;
 
 use anyhow::{Context, bail};
 
+use super::custom_host::{ldh_labels, reads_as_ipv4};
 use crate::directory::slug;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +27,12 @@ pub enum HostKind {
     /// `{label}.{host}` with a slug-shaped label, lower-cased (the tenant
     /// may not exist).
     Tenant(String),
-    /// Anything else, including other ports, IP literals and nested labels.
+    /// Another host that could be a custom tenant host
+    /// (`PublicUrl::check_custom_host`), lower-cased, on `PUBLIC_URL`'s
+    /// port (no tenant may have it).
+    Custom(String),
+    /// Anything else, including other ports, IP literals, trailing dots and
+    /// nested labels under the apex.
     Foreign,
 }
 
@@ -61,28 +67,11 @@ impl PublicUrl {
             None => (rest, None),
         };
         let host = host.to_ascii_lowercase();
-        let labels_ok = host.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
         // Room for the longest tenant label: `{63 chars}.` + host ≤ 253 (RFC 1035).
-        if !labels_ok || host.len() > 253 - 64 {
+        if !ldh_labels(&host) || host.len() > 253 - 64 {
             bail!("PUBLIC_URL must have a DNS host name (tenants are its subdomains)");
         }
-        // WHATWG URL parsing reads a host ending in a numeric label (decimal,
-        // or `0x` + hex) as IPv4 (`1.2.3`, `127.1`, `foo.0x1`), so browsers
-        // would never send it as a DNS name.
-        if host.rsplit('.').next().is_some_and(|l| {
-            let hex = l
-                .strip_prefix("0x")
-                .map(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
-            hex.unwrap_or_else(|| l.bytes().all(|b| b.is_ascii_digit()))
-        }) {
+        if reads_as_ipv4(&host) {
             bail!("PUBLIC_URL must not be an IP address (tenants are its subdomains)");
         }
         let mut url = Self {
@@ -137,25 +126,29 @@ impl PublicUrl {
             },
             None => (authority, None),
         };
-        if port != self.port || host.len() <= self.host.len() {
-            return if port == self.port && host.eq_ignore_ascii_case(&self.host) {
-                HostKind::Apex
-            } else {
-                HostKind::Foreign
+        if port != self.port {
+            return HostKind::Foreign;
+        }
+        let host = host.to_ascii_lowercase();
+        if host == self.host {
+            return HostKind::Apex;
+        }
+        if self.covers(&host) {
+            return match host
+                .strip_suffix(self.host.as_str())
+                .and_then(|l| l.strip_suffix('.'))
+            {
+                Some(label) if slug::validate_format(label).is_ok() => {
+                    HostKind::Tenant(label.to_owned())
+                }
+                _ => HostKind::Foreign,
             };
         }
-        let split = host.len() - self.host.len();
-        let (Some(label), Some(base)) = (
-            host.get(..split).and_then(|l| l.strip_suffix('.')),
-            host.get(split..),
-        ) else {
-            return HostKind::Foreign;
-        };
-        let label = label.to_ascii_lowercase();
-        if !base.eq_ignore_ascii_case(&self.host) || slug::validate_format(&label).is_err() {
-            return HostKind::Foreign;
+        if self.check_custom_host(&host).is_ok() {
+            HostKind::Custom(host)
+        } else {
+            HostKind::Foreign
         }
-        HostKind::Tenant(label)
     }
 }
 
@@ -243,8 +236,6 @@ mod tests {
         );
         for foreign in [
             "",
-            "example.com",
-            "evil.com",
             "acme.id.example.com.",
             "id.example.com.",
             "acme.id.example.com:80",
@@ -252,16 +243,53 @@ mod tests {
             "acme.id.example.com:0443",
             "a.b.id.example.com",
             ".id.example.com",
-            "acmeid.example.com",
             "-x.id.example.com",
             "a.id.example.com",
             "[::1]",
             "[::1]:443",
             "127.0.0.1",
-            "acme.id.example.com.evil.com",
         ] {
             assert_eq!(u.host_kind(foreign), HostKind::Foreign, "{foreign}");
         }
+    }
+
+    #[test]
+    fn classifies_custom_hosts() {
+        let u = url("https://id.example.com");
+        for (authority, host) in [
+            ("example.com", "example.com"),
+            ("Login.Acme.COM", "login.acme.com"),
+            ("login.acme.com:443", "login.acme.com"),
+            ("acmeid.example.com", "acmeid.example.com"),
+            (
+                "acme.id.example.com.evil.com",
+                "acme.id.example.com.evil.com",
+            ),
+            ("xn--bcher-kva.example", "xn--bcher-kva.example"),
+        ] {
+            assert_eq!(
+                u.host_kind(authority),
+                HostKind::Custom(host.into()),
+                "{authority}"
+            );
+        }
+        for foreign in [
+            "login.acme.com.",
+            "login.acme.com:8443",
+            "login.acme.com:80",
+            "login",
+            "login_x.acme.com",
+            "10.0.0.1",
+            "a.b.id.example.com",
+        ] {
+            assert_eq!(u.host_kind(foreign), HostKind::Foreign, "{foreign}");
+        }
+        let dev = url("http://localhost:5173");
+        assert_eq!(
+            dev.host_kind("acme.test:5173"),
+            HostKind::Custom("acme.test".into())
+        );
+        assert_eq!(dev.host_kind("acme.test"), HostKind::Foreign);
     }
 
     #[test]

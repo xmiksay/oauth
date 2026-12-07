@@ -30,6 +30,7 @@ fn opts_with(role: provisioning::Role, adopt: bool, rotate: bool) -> Options {
             slug: "contoso".into(),
             display_name: None,
             placement: None,
+            host: None,
         }),
         provisioning: Some(provisioning::Options {
             client_id: "audit-export".into(),

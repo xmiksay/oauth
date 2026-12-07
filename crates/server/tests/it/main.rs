@@ -31,6 +31,8 @@ mod bootstrap_json;
 mod bootstrap_provisioning;
 mod bootstrap_provisioning_guard;
 mod client_auth_rate_limit;
+mod custom_domains;
+mod custom_domains_api;
 mod device_code;
 mod device_code_revocation;
 mod device_code_security;

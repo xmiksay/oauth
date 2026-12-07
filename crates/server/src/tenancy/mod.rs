@@ -3,10 +3,13 @@
 //! `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex root,
 //! an `apex_realm` tenant `t` only under `/realms/t` of the apex (with the
 //! prefix stripped before routing by [`realm::strip`], so every route is
-//! the same for both). Without an
+//! the same for both), a `custom` tenant only on the root of its host, a
+//! `custom_realm` tenant `t` only under `/realms/t` of its host (any other
+//! host on `PUBLIC_URL`'s port, looked up exactly, case-folded). Without an
 //! `apex` tenant the apex root only redirects to the system tenant's admin
-//! portal. Either way the apex receives the Telegram webhook (which belongs
-//! to no tenant). (Custom hosts are not served yet.) `X-Forwarded-Host` /
+//! portal; a custom host without a `custom` tenant has no root at all.
+//! Only the apex receives the Telegram webhook (which belongs to no
+//! tenant). `X-Forwarded-Host` /
 //! `Forwarded` are ignored on purpose: the issuer is derived from the host,
 //! and a client that could pick it would mint itself another tenant's
 //! origin.
@@ -138,10 +141,10 @@ async fn serve(
 /// Gate in front of every tenant route: a realm path (see [`realm`]) gets
 /// its realm tenant; otherwise a tenant host gets its
 /// `subdomain` tenant resolved into a [`Tenant`]; the apex its `apex`
-/// tenant (whose subdomain is 404, so it has exactly one origin). The apex
-/// passes the Telegram webhook on (without a tenant); without an `apex`
-/// tenant it answers `GET /` with a redirect to the system admin portal.
-/// Everything else is 404.
+/// tenant (whose subdomain is 404, so it has exactly one origin); a custom
+/// host its `custom` tenant. The apex passes the Telegram webhook on
+/// (without a tenant); without an `apex` tenant it answers `GET /` with a
+/// redirect to the system admin portal. Everything else is 404.
 pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if let Err(err) = single_host(req.headers()) {
         return err.into_response();
@@ -151,11 +154,17 @@ pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Nex
     }
     let webhook = req.uri().path() == webhook::PATH;
     match host_kind(&state, req.uri(), req.headers()) {
-        HostKind::Tenant(_) if webhook => AppError::NotFound.into_response(),
+        HostKind::Tenant(_) | HostKind::Custom(_) if webhook => AppError::NotFound.into_response(),
         HostKind::Tenant(slug) => {
             let filter = Condition::all()
                 .add(tenants::Column::Slug.eq(slug))
                 .add(tenants::Column::Placement.eq(TenantPlacement::Subdomain));
+            let tenant = find(&state, filter).await;
+            serve(&state, tenant, req, next).await
+        }
+        HostKind::Custom(host) => {
+            // The slot (UNIQUE, indexed) holds the host of `custom` rows only.
+            let filter = Condition::all().add(tenants::Column::CustomSlot.eq(host));
             let tenant = find(&state, filter).await;
             serve(&state, tenant, req, next).await
         }
@@ -188,20 +197,23 @@ fn single_host(headers: &HeaderMap) -> Result<(), AppError> {
 }
 
 /// A request `realm::strip` took off `/realms/{slug}`: served by that
-/// slug's realm tenant on the request's host, or 404. Only the apex has
-/// realms so far; a tenant host's `/realms/…` is 404 like any unknown path.
+/// slug's realm tenant on the request's host (`apex_realm` on the apex,
+/// `custom_realm` on its custom host), or 404. A subdomain host has no
+/// realms: its `/realms/…` is 404 like any unknown path.
 async fn resolve_realm(state: &AppState, realm: &RealmPath, req: Request, next: Next) -> Response {
     if slug::validate_format(&realm.0).is_err() || req.uri().path() == webhook::PATH {
         return AppError::NotFound.into_response();
     }
-    match host_kind(state, req.uri(), req.headers()) {
+    let on_host = match host_kind(state, req.uri(), req.headers()) {
         HostKind::Apex => {
-            let filter = Condition::all()
-                .add(tenants::Column::Slug.eq(realm.0.as_str()))
-                .add(tenants::Column::Placement.eq(TenantPlacement::ApexRealm));
-            let tenant = find(state, filter).await;
-            serve(state, tenant, req, next).await
+            Condition::all().add(tenants::Column::Placement.eq(TenantPlacement::ApexRealm))
         }
-        HostKind::Tenant(_) | HostKind::Foreign => AppError::NotFound.into_response(),
-    }
+        HostKind::Custom(host) => Condition::all()
+            .add(tenants::Column::Placement.eq(TenantPlacement::CustomRealm))
+            .add(tenants::Column::Host.eq(host)),
+        HostKind::Tenant(_) | HostKind::Foreign => return AppError::NotFound.into_response(),
+    };
+    let filter = on_host.add(tenants::Column::Slug.eq(realm.0.as_str()));
+    let tenant = find(state, filter).await;
+    serve(state, tenant, req, next).await
 }

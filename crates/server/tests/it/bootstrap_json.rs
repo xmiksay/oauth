@@ -27,6 +27,7 @@ fn opts(client_id: &str, rotate: bool, adopt: bool) -> Options {
             slug: "contoso".into(),
             display_name: None,
             placement: None,
+            host: None,
         }),
         provisioning: Some(provisioning::Options {
             client_id: client_id.into(),

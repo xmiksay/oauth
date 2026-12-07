@@ -33,7 +33,9 @@ use crate::{
     authz::{Access, Area},
     config::Config,
     db::lock::{LockRows, RowLock},
-    directory::{self, NewTenant, NewUser, display_name, normalize_email, password, slug},
+    directory::{
+        self, NewTenant, NewUser, TenantAddress, display_name, normalize_email, password, slug,
+    },
     error::{AppError, AppResult},
 };
 
@@ -48,6 +50,7 @@ pub fn view(config: &Config, t: &tenants::Model) -> Value {
         "placement": t.placement.to_value(),
         "origin": config.tenant_origin(t),
         "base_url": config.tenant_base_url(t),
+        "host": t.host,
         "display_name": t.display_name,
         "is_system": t.is_system,
         "disabled": t.disabled,
@@ -126,8 +129,11 @@ pub struct CreateTenant {
     display_name: String,
     admin_email: String,
     admin_display_name: Option<String>,
-    /// `subdomain` (default) or `apex_realm`; fixed once created.
+    /// `subdomain` (default), `apex_realm`, `custom` or `custom_realm`;
+    /// fixed once created.
     placement: Option<String>,
+    /// The custom host, with (and only with) a `custom*` placement.
+    host: Option<String>,
 }
 
 /// Creates the tenant (keys, built-in apps) and its first Global Admin with
@@ -143,6 +149,7 @@ pub async fn create(
         Some(raw) => directory::parse_placement(raw)?,
         None => TenantPlacement::Subdomain,
     };
+    let address = TenantAddress::new(&state.config.public_url, placement, body.host.as_deref())?;
     directory::ensure_slug_not_retired(&state.db, &body.slug).await?;
     display_name(&body.display_name, "tenant")?;
     let email = normalize_email(&body.admin_email)?;
@@ -159,7 +166,7 @@ pub async fn create(
         slug: &body.slug,
         display_name: &body.display_name,
     };
-    let tenant = directory::insert_tenant(&txn, &state.config, new, placement, &keys).await?;
+    let tenant = directory::insert_tenant(&txn, &state.config, new, &address, &keys).await?;
     let admin = directory::create_user(
         &txn,
         tenant.id,
@@ -177,6 +184,7 @@ pub async fn create(
     let details = json!({
         "slug": tenant.slug,
         "placement": tenant.placement.to_value(),
+        "host": tenant.host,
         "admin_user_id": admin.id,
     });
     caller

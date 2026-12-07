@@ -1,7 +1,9 @@
 //! Runtime configuration, read once from environment variables at startup
-//! (parsing in `env.rs`, `PUBLIC_URL` and host matching in `public_url.rs`).
+//! (parsing in `env.rs`, `PUBLIC_URL` and host matching in `public_url.rs`,
+//! custom tenant hosts in `custom_host.rs`).
 
 mod address;
+mod custom_host;
 mod env;
 mod public_url;
 mod smtp;

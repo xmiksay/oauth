@@ -31,6 +31,12 @@ pub const TENANTS_SLUG: UniqueKey = UniqueKey {
     table: "tenants",
     columns: &["slug"],
 };
+/// One `custom` (root) tenant per host (`tenants.custom_slot`).
+pub const TENANTS_CUSTOM_SLOT: UniqueKey = UniqueKey {
+    name: "tenants_custom_slot_key",
+    table: "tenants",
+    columns: &["custom_slot"],
+};
 pub const APPLICATIONS_CLIENT_ID: UniqueKey = UniqueKey {
     name: "applications_tenant_id_client_id_key",
     table: "applications",

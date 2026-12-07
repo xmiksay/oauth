@@ -221,6 +221,7 @@ async fn tenant_slugs_are_dns_labels_on_every_path() {
                 slug: slug.to_owned(),
                 display_name: None,
                 placement: None,
+                host: None,
             }),
             ..Default::default()
         };
@@ -276,7 +277,7 @@ fn assert_slots_follow_placement(t: &tenants::Model) {
 
 #[tokio::test]
 async fn placement_slots_and_host_agree_on_every_path() {
-    use TenantPlacement::{Apex, ApexRealm, Subdomain};
+    use TenantPlacement::{Apex, ApexRealm, Custom, CustomRealm, Subdomain};
     let f = Fixture::new().await;
     // `directory::create_tenant` (the fixture's tenant).
     assert_eq!(placement_of(&f, T).await, Subdomain);
@@ -289,6 +290,7 @@ async fn placement_slots_and_host_agree_on_every_path() {
             slug: "fabrikam".into(),
             display_name: None,
             placement: None,
+            host: None,
         }),
         ..Default::default()
     };
@@ -300,19 +302,42 @@ async fn placement_slots_and_host_agree_on_every_path() {
             slug: "tailspin".into(),
             display_name: None,
             placement: Some(ApexRealm),
+            host: None,
         }),
         ..Default::default()
     };
     bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
     assert_eq!(placement_of(&f, "tailspin").await, ApexRealm);
+    let opts = bootstrap::Options {
+        admin_email: Some("boss@example.com".into()),
+        tenant: Some(bootstrap::TenantOptions {
+            slug: "woodgrove".into(),
+            display_name: None,
+            placement: Some(CustomRealm),
+            host: Some("login.woodgrove.test".into()),
+        }),
+        ..Default::default()
+    };
+    bootstrap::run(&f.db, &f.config, &opts).await.unwrap();
+    assert_eq!(placement_of(&f, "woodgrove").await, CustomRealm);
     // The tenants API, with each placement it creates.
-    for (slug, placement, expected) in [
-        ("northwind", None, Subdomain),
-        ("adatum", Some("apex_realm"), ApexRealm),
+    for (slug, placement, host, expected) in [
+        ("northwind", None, None, Subdomain),
+        ("adatum", Some("apex_realm"), None, ApexRealm),
+        ("litware", Some("custom"), Some("id.litware.test"), Custom),
+        (
+            "proseware",
+            Some("custom_realm"),
+            Some("id.litware.test"),
+            CustomRealm,
+        ),
     ] {
         let mut body = json!({ "slug": slug, "display_name": "N", "admin_email": "a@b.c" });
         if let Some(p) = placement {
             body["placement"] = json!(p);
+        }
+        if let Some(h) = host {
+            body["host"] = json!(h);
         }
         let (status, out) = call(
             &f.app,

@@ -1,4 +1,5 @@
-//! Realm tenants (`apex_realm`): tenants at `{PUBLIC_URL}/realms/{slug}`
+//! Realm tenants (`apex_realm`, also any other placement via [`add_placed`]):
+//! tenants at `{PUBLIC_URL}/realms/{slug}`
 //! next to the fixture's subdomain tenant, each with a user `ann` and a
 //! confidential `web-app`.
 
@@ -7,7 +8,7 @@ use entity::{
     enums::{AccessTokenFormat, ClientType, SigningAlg, TenantPlacement},
     tenants,
 };
-use oauth_server::directory::{self, NewTenant};
+use oauth_server::directory::{self, NewTenant, TenantAddress};
 use serde_json::{Value, json};
 
 use super::{
@@ -32,11 +33,22 @@ pub struct Realm {
 /// Creates realm tenant `slug` with `ann` (password [`PASSWORD`]) and
 /// `web-app` (redirect [`WEB_CB`]).
 pub async fn add_realm(f: &Fixture, slug: &str) -> Realm {
+    add_placed(f, slug, TenantPlacement::ApexRealm, None).await
+}
+
+/// [`add_realm`] placed `placement` (on `host`).
+pub async fn add_placed(
+    f: &Fixture,
+    slug: &str,
+    placement: TenantPlacement,
+    host: Option<&str>,
+) -> Realm {
     let new = NewTenant {
         slug,
         display_name: slug,
     };
-    let tenant = directory::create_tenant_placed(&f.db, &f.config, new, TenantPlacement::ApexRealm)
+    let address = TenantAddress::new(&f.config.public_url, placement, host).unwrap();
+    let tenant = directory::create_tenant_placed(&f.db, &f.config, new, &address)
         .await
         .unwrap();
     add_user(&f.db, tenant.id, EMAIL, false).await;
@@ -72,21 +84,26 @@ pub async fn start(browser: &mut Browser, slug: &str) -> String {
     start_at(browser, &realm(slug, "")).await
 }
 
-/// Signs in at `base` (password, then consent if asked) with the apex
+/// The origin of URL `url` (`scheme://authority`).
+pub fn origin_of(url: &str) -> &str {
+    let authority = url.find("://").map_or(0, |i| i + 3);
+    url.get(authority..)
+        .and_then(|rest| rest.find('/'))
+        .map_or(url, |end| &url[..authority + end])
+}
+
+/// Signs in at `base` (password, then consent if asked) with `base`'s
 /// origin; the code, checking `iss` = `base`.
 pub async fn sign_in_at(browser: &mut Browser, base: &str) -> String {
+    let origin = origin_of(base);
     let tx = start_at(browser, base).await;
     let step = |name: &str| format!("{base}/api/authn/tx/{tx}/{name}");
     let creds = json!({ "email": EMAIL, "password": PASSWORD });
-    let (status, _, mut resp) = browser
-        .post_json(&step("password"), &creds, PUBLIC_URL)
-        .await;
+    let (status, _, mut resp) = browser.post_json(&step("password"), &creds, origin).await;
     assert_eq!(status, StatusCode::OK, "{resp}");
     if resp["step"] == "consent" {
         let approve = json!({ "approve": true, "scopes": ["openid"] });
-        (_, _, resp) = browser
-            .post_json(&step("consent"), &approve, PUBLIC_URL)
-            .await;
+        (_, _, resp) = browser.post_json(&step("consent"), &approve, origin).await;
     }
     let redirect = resp["redirect"]
         .as_str()
@@ -103,6 +120,11 @@ pub async fn sign_in(browser: &mut Browser, slug: &str) -> String {
 
 /// Redeems `code` at realm `slug`'s token endpoint.
 pub async fn redeem(f: &Fixture, r: &Realm, code: &str) -> (StatusCode, Value) {
+    redeem_at(f, r, &realm(&r.tenant.slug, ""), code).await
+}
+
+/// Redeems `code` at the token endpoint under `base`.
+pub async fn redeem_at(f: &Fixture, r: &Realm, base: &str, code: &str) -> (StatusCode, Value) {
     let form = [
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -110,7 +132,7 @@ pub async fn redeem(f: &Fixture, r: &Realm, code: &str) -> (StatusCode, Value) {
         ("code_verifier", VERIFIER),
     ];
     let basic = Some(("web-app", r.web_secret.as_str()));
-    let token = realm(&r.tenant.slug, "/oauth2/token");
+    let token = format!("{base}/oauth2/token");
     let (status, _, body) = f.post_form(&token, &form, basic).await;
     (status, body)
 }

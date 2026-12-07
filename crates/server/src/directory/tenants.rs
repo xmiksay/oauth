@@ -3,36 +3,22 @@
 
 use anyhow::Context;
 use entity::{
-    enums::{KeyStatus, SigningAlg, TenantPlacement},
+    enums::{KeyStatus, SigningAlg},
     tenants,
 };
 use sea_orm::{
-    ActiveEnum, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
-    TransactionSession,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionSession,
 };
 use uuid::Uuid;
 
-use super::{DirectoryError, builtin_apps, display_name, retired_slugs, slug, violates_unique};
+use super::{
+    DirectoryError, TenantAddress, builtin_apps, display_name, retired_slugs, slug, violates_unique,
+};
 use crate::{config::Config, keys};
 
 pub struct NewTenant<'a> {
     pub slug: &'a str,
     pub display_name: &'a str,
-}
-
-/// Placements a tenant can be created with (`apex` only comes from the
-/// startup `APEX_TENANT` adoption; custom hosts are not served yet).
-pub const CREATABLE_PLACEMENTS: [TenantPlacement; 2] =
-    [TenantPlacement::Subdomain, TenantPlacement::ApexRealm];
-
-/// A new tenant's placement from its wire name (tenants API, bootstrap).
-pub fn parse_placement(raw: &str) -> Result<TenantPlacement, DirectoryError> {
-    CREATABLE_PLACEMENTS
-        .into_iter()
-        .find(|p| p.to_value() == raw)
-        .ok_or_else(|| {
-            DirectoryError::Invalid("placement must be one of: subdomain, apex_realm".into())
-        })
 }
 
 /// Creates a regular tenant on its subdomain. Reserved slugs (incl.
@@ -43,18 +29,18 @@ pub async fn create_tenant(
     config: &Config,
     new: NewTenant<'_>,
 ) -> Result<tenants::Model, DirectoryError> {
-    create_tenant_placed(db, config, new, TenantPlacement::Subdomain).await
+    create_tenant_placed(db, config, new, &TenantAddress::SUBDOMAIN).await
 }
 
-/// [`create_tenant`] placed `placement` (one of [`CREATABLE_PLACEMENTS`]).
+/// [`create_tenant`] at `address`.
 pub async fn create_tenant_placed(
     db: &impl crate::db::Transactional,
     config: &Config,
     new: NewTenant<'_>,
-    placement: TenantPlacement,
+    address: &TenantAddress,
 ) -> Result<tenants::Model, DirectoryError> {
     slug::validate(new.slug, &config.system_tenant_slug)?;
-    insert_provisioned(db, config, new, placement, false).await
+    insert_provisioned(db, config, new, address, false).await
 }
 
 /// A new tenant's signing keys, generated ahead of its transaction.
@@ -79,11 +65,11 @@ pub async fn insert_tenant(
     conn: &impl ConnectionTrait,
     config: &Config,
     new: NewTenant<'_>,
-    placement: TenantPlacement,
+    address: &TenantAddress,
     keys: &TenantKeys,
 ) -> Result<tenants::Model, DirectoryError> {
     slug::validate(new.slug, &config.system_tenant_slug)?;
-    insert_rows(conn, config, new, placement, false, keys).await
+    insert_rows(conn, config, new, address, false, keys).await
 }
 
 /// Creates the system tenant (slug `SYSTEM_TENANT_SLUG`); only
@@ -100,7 +86,7 @@ pub(crate) async fn create_system_tenant(
     // but this path can take it.
     slug::validate_system(new.slug)?;
     // Always on its subdomain: `Config::system_tenant_base_url` relies on it.
-    insert_provisioned(db, config, new, TenantPlacement::Subdomain, true).await
+    insert_provisioned(db, config, new, &TenantAddress::SUBDOMAIN, true).await
 }
 
 /// Callers validate the slug first.
@@ -108,7 +94,7 @@ async fn insert_provisioned(
     db: &impl crate::db::Transactional,
     config: &Config,
     new: NewTenant<'_>,
-    placement: TenantPlacement,
+    address: &TenantAddress,
     is_system: bool,
 ) -> Result<tenants::Model, DirectoryError> {
     // Validate before the slow key generation.
@@ -122,7 +108,7 @@ async fn insert_provisioned(
     let txn = crate::db::begin(db)
         .await
         .context("starting tenant transaction")?;
-    let tenant = insert_rows(&txn, config, new, placement, is_system, &keys).await?;
+    let tenant = insert_rows(&txn, config, new, address, is_system, &keys).await?;
     txn.commit().await.context("committing tenant")?;
     Ok(tenant)
 }
@@ -131,14 +117,15 @@ async fn insert_rows(
     conn: &impl ConnectionTrait,
     config: &Config,
     new: NewTenant<'_>,
-    placement: TenantPlacement,
+    address: &TenantAddress,
     is_system: bool,
     keys: &TenantKeys,
 ) -> Result<tenants::Model, DirectoryError> {
     let display_name = display_name(new.display_name, "tenant")?;
-    if !CREATABLE_PLACEMENTS.contains(&placement) || (is_system && placement.is_realm()) {
+    let (placement, host) = (address.placement(), address.host());
+    if is_system && *address != TenantAddress::SUBDOMAIN {
         return Err(DirectoryError::Invalid(
-            "a tenant can't be created with this placement".into(),
+            "the system tenant lives on its subdomain".into(),
         ));
     }
     let row = tenants::ActiveModel {
@@ -149,10 +136,10 @@ async fn insert_rows(
         // The UNIQUE key on it is what allows only one system tenant.
         system_slot: Set(is_system.then_some(true)),
         placement: Set(placement),
-        host: Set(None),
+        host: Set(host.map(str::to_owned)),
         // The schema leaves these ties to the placement to the application.
         apex_slot: Set(placement.apex_slot()),
-        custom_slot: Set(placement.custom_slot(None)),
+        custom_slot: Set(placement.custom_slot(host)),
         disabled: Set(false),
         ..Default::default()
     };
@@ -162,6 +149,8 @@ async fn insert_rows(
         .map_err(|err| {
             if violates_unique(&err, &crate::db::errors::TENANTS_SLUG) {
                 DirectoryError::SlugTaken(new.slug.to_owned())
+            } else if violates_unique(&err, &crate::db::errors::TENANTS_CUSTOM_SLOT) {
+                DirectoryError::HostTaken(host.unwrap_or_default().to_owned())
             } else {
                 anyhow::Error::new(err).context("inserting tenant").into()
             }
@@ -221,24 +210,4 @@ pub async fn find_system_tenant(
         .one(conn)
         .await
         .context("looking up system tenant")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_creatable_placements_parse() {
-        assert_eq!(
-            parse_placement("subdomain").unwrap(),
-            TenantPlacement::Subdomain
-        );
-        assert_eq!(
-            parse_placement("apex_realm").unwrap(),
-            TenantPlacement::ApexRealm
-        );
-        for raw in ["apex", "custom", "custom_realm", "", "Subdomain"] {
-            assert!(parse_placement(raw).is_err(), "{raw}");
-        }
-    }
 }
