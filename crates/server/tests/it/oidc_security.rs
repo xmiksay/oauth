@@ -91,7 +91,7 @@ async fn security_headers_on_every_route() {
         assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY", "{path}");
         assert_eq!(
             headers[header::CONTENT_SECURITY_POLICY],
-            "frame-ancestors 'none'",
+            oauth_server::headers::CONTENT_SECURITY_POLICY,
             "{path}"
         );
         assert_eq!(headers[header::REFERRER_POLICY], "no-referrer", "{path}");

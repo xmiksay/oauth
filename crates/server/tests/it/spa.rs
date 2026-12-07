@@ -10,6 +10,7 @@ use oauth_server::{
     app::{self, AppState},
     build_info,
     directory::{self, NewTenant},
+    headers::CONTENT_SECURITY_POLICY,
     spa,
 };
 
@@ -115,4 +116,77 @@ async fn tenant_root_serves_the_portal_but_the_apex_still_redirects() {
     let other = Request::get("/").header(header::HOST, "nope.id.example.test");
     let (status, _, _) = send(&app, other.body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "unknown tenant host");
+}
+
+/// Every HTML page (all SPA entry points) carries the strict CSP; non-HTML
+/// responses (static assets, JSON, redirects, 404s) carry the same policy,
+/// which is harmless there.
+#[tokio::test]
+async fn every_response_carries_the_strict_csp() {
+    let (_pg, db, config) = common::migrated_db().await;
+    let tenant = NewTenant {
+        slug: "contoso",
+        display_name: "Contoso",
+    };
+    directory::create_tenant(&db, &config, tenant)
+        .await
+        .unwrap();
+    let dist = dist_with_index();
+    let app = app::router(AppState::new(db, config, true), dist.path());
+
+    let csp = |headers: &axum::http::HeaderMap| {
+        headers
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    for uri in [
+        "/",
+        "/index.html",
+        "/login",
+        "/login/totp",
+        "/logout",
+        "/device",
+        "/myaccount",
+        "/admin",
+        "/admin/apps/123/overview",
+    ] {
+        let (status, headers, body) =
+            send(&app, Request::get(uri).body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(body.contains("SPA"), "{uri}: {body}");
+        let ct = headers[header::CONTENT_TYPE].to_str().unwrap();
+        assert!(ct.starts_with("text/html"), "{uri}: {ct}");
+        assert_eq!(
+            csp(&headers).as_deref(),
+            Some(CONTENT_SECURITY_POLICY),
+            "{uri}"
+        );
+    }
+
+    for uri in [
+        "/assets/app.js",
+        "/.well-known/openid-configuration",
+        "/api/v1/users",
+        "/api/authn/tx/x",
+        "/nope",
+    ] {
+        let (_, headers, _) = send(&app, Request::get(uri).body(Body::empty()).unwrap()).await;
+        assert_eq!(
+            csp(&headers).as_deref(),
+            Some(CONTENT_SECURITY_POLICY),
+            "{uri}"
+        );
+    }
+    // Responses outside any tenant: the apex redirect and an unknown host.
+    let apex = Request::get(format!("{PUBLIC_URL}/"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, _) = send(&app, apex).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(csp(&headers).as_deref(), Some(CONTENT_SECURITY_POLICY));
+    let other = Request::get("/").header(header::HOST, "nope.id.example.test");
+    let (status, headers, _) = send(&app, other.body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(csp(&headers).as_deref(), Some(CONTENT_SECURITY_POLICY));
 }
