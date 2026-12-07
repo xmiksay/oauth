@@ -294,5 +294,24 @@ runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
   shows the server's `403` for the rest. One-time secrets (passwords, client
   secrets, recovery codes) are shown only in `SecretOnceDialog` from
   component-local state — never in a store or browser storage.
-- `index.html` uses an empty `data:` favicon (no 404 per page load); a future CSP
-  `img-src` must allow `data:` (or serve a real `/favicon.ico`).
+- `index.html` uses an empty `data:` favicon (no 404 per page load); the CSP's
+  `img-src` allows `data:` for it.
+
+## Content Security Policy
+
+The server sends a strict CSP on every response ([http.md](http.md#security-headers)):
+`script-src 'self'; style-src 'self'; connect-src 'self'`, no `unsafe-inline` / `unsafe-eval`.
+So the SPA must keep to:
+
+- No inline `<script>` / `<style>` / `on*=` handler in `index.html` (Vite's build emits one module
+  script and stylesheets under `/assets/`). SFC `<style>` blocks are fine: Vite extracts them.
+- No `style="…"`, `:style` or `v-html` in templates — style with Tailwind classes (Vue stringifies
+  static content into `innerHTML`, where an inline `style` is blocked). `csp.test.ts` checks
+  `index.html` and every `.vue` template.
+- No `eval` / `new Function`, no third-party origins for scripts, styles, fonts, images or
+  `fetch` (`connect-src 'self'`; the OIDC authority is `location.origin`).
+- Native form submissions stay same-origin (`form-action 'self'`): forms use `@submit.prevent`
+  + `fetch`; leaving the SPA is `navigateTo`, which CSP doesn't restrict.
+
+The Vite dev server (`make web-dev`) serves its own `index.html` without the policy, so a
+violation shows only against the built SPA served by the backend (`make web-build` + `make run`).

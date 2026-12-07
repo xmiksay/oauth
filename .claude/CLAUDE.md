@@ -469,5 +469,9 @@ fixtures like `fakeApp` / `fakeMe`: add a field there, not per test).
 - Lists use `usePagedList` + `ListShell`; errors render through `ErrorAlert`
   (hides 401, phrases 403). Hide actions the caller's directory roles
   (`auth.canWriteUsers` / `canWriteApps` / `isGlobalAdmin`) can't perform.
+- Strict CSP (`headers::CONTENT_SECURITY_POLICY`, [frontend.md](../docs/frontend.md#content-security-policy)):
+  no inline script / style / `on*=` in `index.html`, no `style=` / `:style` / `v-html` in
+  templates (Tailwind classes only; `csp.test.ts` checks), no third-party origins, no `eval`.
+  Never widen the policy with `unsafe-*`.
 - Tests: vitest + jsdom + `@vue/test-utils`, colocated `*.test.ts`. Don't return a
   value from `beforeEach` (vitest runs it as a cleanup hook).

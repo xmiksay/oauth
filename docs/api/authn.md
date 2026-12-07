@@ -30,8 +30,9 @@ the API answers with a `redirect`, which the SPA follows
 - Errors are always JSON: `{ "error": "<code>", "error_description": "<text>" }`
   — also for malformed bodies (`400 invalid_request`, never plain text).
 - Responses are `Cache-Control: no-store`. Every response of the server
-  carries `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors
-  'none'` and `Referrer-Policy: no-referrer` (the SPA must not rely on being
+  carries `X-Frame-Options: DENY`, a strict `Content-Security-Policy`
+  (incl. `frame-ancestors 'none'`; [http.md](../http.md#security-headers)) and
+  `Referrer-Policy: no-referrer` (the SPA must not rely on being
   framed or on `Referer`).
 
 ## Step view (`GET /api/authn/tx/{id}` and every non-final `POST`)

@@ -48,3 +48,24 @@ proxy sits in front; the server ignores the forwarded host either way).
 | `GET /metrics` — Prometheus text format | metrics | `metrics` |
 
 A missing SPA build only logs a warning; SPA routes then return 404.
+
+## Security headers
+
+Every response (`headers::security_layers`, outermost layer, so redirects, 404s and the
+probes too) carries, unless a handler set the header itself (none does):
+
+- `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'` (`headers::CONTENT_SECURITY_POLICY`)
+- `X-Frame-Options: DENY` (framing, for browsers without `frame-ancestors`)
+- `Referrer-Policy: no-referrer` (URLs carry codes and transaction ids)
+
+The SPA's `index.html` is the only HTML the server produces (no server-rendered pages, no
+auto-submitting forms: `response_mode` is `query` only). The policy has no `unsafe-inline` /
+`unsafe-eval` and no flow widens it: leaving the SPA — to a client's redirect URI, an upstream
+IdP, a post-logout redirect — is a top-level `location.assign`, which CSP doesn't govern;
+SPA forms submit through same-origin `fetch`, so `form-action 'self'` never meets a
+cross-origin redirect; passkeys are `navigator.credentials` calls; `img-src data:` covers the
+empty favicon. Non-HTML responses (JSON, assets) get the same policy: it does nothing there
+unless a browser is tricked into rendering one as a document, where it still protects. The
+Vite dev server serves its own `index.html` without it (HMR needs inline script). Rules this
+puts on the SPA: [frontend.md](frontend.md#content-security-policy). It is also the main XSS
+guard for tenants that will share one browser origin (realm paths, #143).
