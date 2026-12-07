@@ -1,4 +1,5 @@
 import { UserManager, WebStorageStateStore, type UserManagerSettings } from 'oidc-client-ts'
+import { tenantBaseUrl } from '@/lib/base'
 
 /**
  * Scopes requested by the built-in SPA clients. Single source of truth — change here only.
@@ -15,21 +16,24 @@ const CLIENT_IDS: Record<SpaArea, string> = {
   myaccount: 'my-account',
 }
 
-export function areaUrl(area: SpaArea, origin = window.location.origin): string {
-  return `${origin}/${area}`
+export function areaUrl(area: SpaArea, base: string = tenantBaseUrl()): string {
+  return `${base}/${area}`
 }
 
-/** The page's host is the tenant, so its origin is the OIDC authority (= issuer). */
+/**
+ * The tenant's base URL is the OIDC authority (= issuer): the page's origin, or
+ * `{origin}/realms/{slug}` for a realm tenant (`lib/base`).
+ */
 export function buildOidcSettings(
   area: SpaArea,
-  origin: string = window.location.origin,
+  base: string = tenantBaseUrl(),
 ): UserManagerSettings {
-  const base = areaUrl(area, origin)
+  const url = areaUrl(area, base)
   return {
-    authority: origin,
+    authority: base,
     client_id: CLIENT_IDS[area],
-    redirect_uri: `${base}/callback`,
-    post_logout_redirect_uri: base,
+    redirect_uri: `${url}/callback`,
+    post_logout_redirect_uri: url,
     response_type: 'code',
     scope: SPA_SCOPE,
   }

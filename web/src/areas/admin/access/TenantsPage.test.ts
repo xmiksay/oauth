@@ -21,7 +21,9 @@ const page = (items: unknown[]) => ({ body: { items, next_cursor: null } })
 const tenant = (over: Partial<Tenant>): Tenant => ({
   id: 't1',
   slug: 'contoso',
+  placement: 'subdomain',
   origin: 'https://contoso.id.example.com',
+  base_url: 'https://contoso.id.example.com',
   display_name: 'Contoso',
   is_system: false,
   disabled: false,
@@ -75,21 +77,37 @@ describe('TenantsPage', () => {
     expect(links[0]?.attributes('href')).toBe('/admin/tenants/contoso/users')
   })
 
-  it("shows each tenant's origin from the server (the apex for APEX_TENANT)", async () => {
+  it("shows each tenant's base URL from the server (apex, realm, subdomain)", async () => {
+    const apex = 'https://id.example.com'
     mockFetch(
       page([
-        tenant({ id: 't2', slug: 'prod', origin: 'https://id.example.com' }),
+        tenant({ id: 't2', slug: 'prod', placement: 'apex', origin: apex, base_url: apex }),
+        tenant({
+          id: 't4',
+          slug: 'acme',
+          placement: 'apex_realm',
+          origin: apex,
+          base_url: `${apex}/realms/acme`,
+        }),
         tenant({}),
       ]),
     )
     const w = await mountPage()
     expect(w.text()).toContain('https://id.example.com')
+    expect(w.text()).toContain('https://id.example.com/realms/acme')
     expect(w.text()).not.toContain('https://prod.')
+    expect(w.text()).not.toContain('https://acme.')
     expect(w.text()).toContain('https://contoso.id.example.com')
   })
 
-  it("tells the new admin to sign in at the server's origin for the tenant", async () => {
-    const created = tenant({ id: 't3', slug: 'prod', origin: 'https://id.example.com' })
+  it("tells the new admin to sign in at the server's base URL for the tenant", async () => {
+    const created = tenant({
+      id: 't3',
+      slug: 'prod',
+      placement: 'apex_realm',
+      origin: 'https://id.example.com',
+      base_url: 'https://id.example.com/realms/prod',
+    })
     const calls = mockFetch(
       page([]),
       {
@@ -108,6 +126,6 @@ describe('TenantsPage', () => {
     expect(calls[1]?.method).toBe('POST')
     const dialog = w.findComponent({ name: 'SecretOnceDialog' })
     expect(dialog.props('values')).toEqual(['OTP'])
-    expect(dialog.props('description')).toBe('ann@prod.test — sign in at https://id.example.com/admin')
+    expect(dialog.props('description')).toBe('ann@prod.test — sign in at https://id.example.com/realms/prod/admin')
   })
 })

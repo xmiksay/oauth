@@ -6,6 +6,7 @@ import { useApplicationStore } from '@/stores/application'
 import { applications } from '@/api/applications'
 import { useAction } from '@/composables/useAction'
 import { formatDate } from '@/lib/format'
+import { tenantBaseUrl } from '@/lib/base'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -20,8 +21,8 @@ watchEffect(() => {
   name.value = app.value?.display_name ?? ''
 })
 
-// The tenant is this host, so its origin is the issuer.
-const issuer = window.location.origin
+// The tenant's base URL is the issuer.
+const issuer = tenantBaseUrl()
 const endpoints = [
   ['OpenID Connect metadata', `${issuer}/.well-known/openid-configuration`],
   ['Authorization', `${issuer}/oauth2/authorize`],

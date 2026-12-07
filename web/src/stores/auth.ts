@@ -3,6 +3,7 @@ import { computed, ref, shallowRef } from 'vue'
 import type { User, UserManager } from 'oidc-client-ts'
 import { createUserManager, type SpaArea } from '@/auth/oidc'
 import type { DirectoryRole, Me } from '@/api/types'
+import { routePath } from '@/lib/base'
 
 interface ReturnState {
   returnTo?: string
@@ -163,7 +164,8 @@ export const useAuthStore = defineStore('auth', () => {
     // A forced re-auth proceeding past a guard hit retires that hit's banner.
     fatal.value = null
     await m.removeUser()
-    const returnTo = window.location.pathname + window.location.search
+    // A route path (the router adds the base path back).
+    const returnTo = routePath(window.location.pathname) + window.location.search
     await m.signinRedirect({ state: { returnTo } satisfies ReturnState })
     return true
   }

@@ -17,7 +17,7 @@ export async function authed<T>(path: string, opts: RequestOptions = {}): Promis
   }
 }
 
-/** `/api/v1/{rel}`: the API of the tenant whose host this page is on. */
+/** `/api/v1/{rel}`: the API of this page's tenant (`request` puts it under the base URL). */
 export function apiPath(rel: string): string {
   return `/api/v1/${rel}`
 }

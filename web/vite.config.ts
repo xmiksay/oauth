@@ -28,6 +28,10 @@ export default defineConfig(({ command, mode }) => ({
     strictPort: true,
     proxy: { [BACKEND_PROXY_PATTERN]: backend },
   },
+  // Relative: the server serves `index.html` under each tenant's base path (`/` or
+  // `/realms/{slug}/`) and rewrites its `./assets/` URLs to that path (`spa.rs`); chunks and
+  // CSS then resolve relative to the entry module, so one build serves every placement.
+  base: './',
   build: { outDir: 'dist' },
   test: {
     environment: 'jsdom',

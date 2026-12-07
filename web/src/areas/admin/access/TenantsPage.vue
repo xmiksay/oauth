@@ -40,7 +40,7 @@ async function create() {
   )
   if (!res) return
   creating.value = false
-  createdFor.value = `${res.admin.email} — sign in at ${res.tenant.origin}/admin`
+  createdFor.value = `${res.admin.email} — sign in at ${res.tenant.base_url}/admin`
   oneTime.value = [res.one_time_password]
   await list.reload()
 }
@@ -109,7 +109,7 @@ function setDisabled(t: Tenant) {
             <td class="mono">
               {{ t.slug }}
               <div class="hint">
-                {{ t.origin }}
+                {{ t.base_url }}
               </div>
             </td>
             <td>{{ t.disabled ? 'Disabled' : 'Active' }}</td>
@@ -171,8 +171,8 @@ function setDisabled(t: Tenant) {
             pattern="[a-z0-9][a-z0-9\-]{0,61}[a-z0-9]"
             required
           >
-          <!-- Swapping host labels is right here only: every tenant is created on its
-               subdomain (only an existing one is ever placed on the apex). -->
+          <!-- Swapping host labels is right here only: this form creates every tenant on its
+               subdomain (realm tenants come from the API or bootstrap). -->
           <p class="hint">
             2–63 lowercase letters, digits and dashes (not at the end); the tenant's host is
             <span class="font-mono">{{ tenantOrigin(form.slug || 'slug') }}</span>.

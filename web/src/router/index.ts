@@ -5,6 +5,7 @@ import {
   type RouteRecordRaw,
 } from 'vue-router'
 import { systemAdminUrl, useTenantStore } from '@/stores/tenant'
+import { tenantBasePath } from '@/lib/base'
 import { useAuthStore } from '@/stores/auth'
 import type { SpaArea } from '@/auth/oidc'
 import { adminRoutes } from './admin'
@@ -137,7 +138,8 @@ const routes: RouteRecordRaw[] = [
 ]
 
 export const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
+  // A realm tenant's routes live under `/realms/{slug}/` (`lib/base`).
+  history: createWebHistory(`${tenantBasePath()}/`),
   routes,
 })
 

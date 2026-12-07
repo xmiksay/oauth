@@ -9,6 +9,8 @@ describe('dev proxy matcher', () => {
     '/oauth2/token',
     '/.well-known/openid-configuration',
     '/discovery/keys',
+    '/realms/acme/admin/users',
+    '/realms/acme/assets/index.js',
   ])('proxies %s', (path) => {
     expect(isProxied(path)).toBe(true)
   })
@@ -23,6 +25,7 @@ describe('dev proxy matcher', () => {
     '/admin/users',
     '/login',
     '/contoso/oauth2/token',
+    '/realmsx/acme',
   ])('does not proxy %s', (path) => {
     expect(isProxied(path)).toBe(false)
   })

@@ -28,25 +28,6 @@ export type MfaPolicy = 'optional' | 'required'
 /** An app can only tighten the tenant's policy. */
 export type AppMfaPolicy = 'inherit' | 'required'
 
-export interface Tenant {
-  id: string
-  slug: string
-  /** Its base URL = OIDC issuer (`Config::tenant_base_url`); realm placements add `/realms/{slug}`. */
-  origin: string
-  display_name: string
-  is_system: boolean
-  disabled: boolean
-  audit_retention_days: number
-  /** `required`: every sign-in is multi-factor (users without a factor enrol one). */
-  mfa_policy: MfaPolicy
-  /** RP-initiated logout also revokes the session's refresh tokens (default on). */
-  logout_revokes_refresh_tokens: boolean
-  /** App admins may create client secrets without an expiry (default off). */
-  allow_non_expiring_secrets: boolean
-  created_at: string
-  updated_at: string
-}
-
 export interface User {
   id: string
   email: string
@@ -395,6 +376,7 @@ export interface Passkey {
 }
 
 export type * from './appTypes'
+export type * from './tenantTypes'
 export type * from './webauthnTypes'
 
 /** Re-authentication for sensitive `me/…` calls: exactly one of the two. */

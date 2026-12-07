@@ -26,6 +26,30 @@ describe('buildOidcSettings', () => {
     expect(s.authority).toBe(window.location.origin)
   })
 
+  it('builds settings under a realm tenant base URL', () => {
+    const base = 'https://id.example.com/realms/acme'
+    const s = buildOidcSettings('admin', base)
+    expect(s).toMatchObject({
+      authority: base,
+      redirect_uri: `${base}/admin/callback`,
+      post_logout_redirect_uri: `${base}/admin`,
+    })
+  })
+
+  it('takes the realm base URL from the page meta', () => {
+    const meta = document.createElement('meta')
+    meta.name = 'oauth-tenant-base'
+    meta.content = `${window.location.origin}/realms/acme`
+    document.head.append(meta)
+    try {
+      const s = buildOidcSettings('myaccount')
+      expect(s.authority).toBe(`${window.location.origin}/realms/acme`)
+      expect(s.redirect_uri).toBe(`${window.location.origin}/realms/acme/myaccount/callback`)
+    } finally {
+      meta.remove()
+    }
+  })
+
   it('requests the management API delegated scope by its identifier URI', () => {
     // Must match `directory/builtin_apps.rs` (identifier_uri api://management-api) and
     // docs/api/management.md.

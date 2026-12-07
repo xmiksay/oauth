@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { underBase } from '@/lib/base'
 import AppLauncher from './AppLauncher.vue'
 
 /** Top bar shared by the portal, the admin center and My Account. */
@@ -22,7 +23,7 @@ async function signOut() {
     await auth.signOut()
   } catch {
     // No usable id_token (or discovery failed): the confirmation page signs out by cookie.
-    window.location.assign('/logout')
+    window.location.assign(underBase('/logout'))
   }
 }
 </script>

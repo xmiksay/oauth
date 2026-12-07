@@ -24,6 +24,20 @@ describe('api client', () => {
     )
   })
 
+  it('sends a realm tenant page’s calls under its base path', async () => {
+    const meta = document.createElement('meta')
+    meta.name = 'oauth-tenant-base'
+    meta.content = `${window.location.origin}/realms/acme`
+    document.head.append(meta)
+    try {
+      const fetchMock = mockFetch(200, '{}')
+      await api.post('/api/authn/device', { user_code: 'X' })
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('/realms/acme/api/authn/device')
+    } finally {
+      meta.remove()
+    }
+  })
+
   it('serialises the body and sets content-type on POST', async () => {
     const fetchMock = mockFetch(201, '{"ok":true}')
     await api.post('/api/v1/things', { a: 1 })

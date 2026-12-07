@@ -1,3 +1,5 @@
+import { underBase } from '@/lib/base'
+
 /** Error thrown for any non-2xx response; `body` is parsed JSON when possible, else text. */
 export class ApiError extends Error {
   readonly status: number
@@ -56,7 +58,10 @@ function parseRetryAfter(res: Response): number | null {
   return Number.isFinite(secs) && secs >= 0 ? secs : null
 }
 
-/** Same-origin JSON request (cookies included). `path` is absolute, e.g. `/api/v1/tenants`. */
+/**
+ * Same-origin JSON request (cookies included). `path` is absolute and relative to the tenant's
+ * base URL, e.g. `/api/v1/tenants` (a realm tenant's page calls `/realms/{slug}/api/v1/tenants`).
+ */
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers }
   const init: RequestInit = {
@@ -70,7 +75,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     init.body = JSON.stringify(opts.body)
   }
 
-  const res = await fetch(path, init)
+  const res = await fetch(underBase(path), init)
   const body = await parseBody(res)
   if (!res.ok) throw new ApiError(res.status, body, parseRetryAfter(res))
   return body as T
