@@ -248,7 +248,7 @@ async fn authorization_code(
         txn.commit().await?;
         return Err(OAuthError::invalid_grant("authorization code already used"));
     }
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let set = tokens::issue_delegated(
         &txn,
         &state.config.master_key,
@@ -328,7 +328,7 @@ async fn client_credentials(
     if !assignment::app_may_use(&state.db, client, &resource).await? {
         return Err(OAuthError::invalid_grant(assignment::NOT_ASSIGNED));
     }
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let master_key = &state.config.master_key;
     Ok(tokens::issue_app_only(&state.db, master_key, tenant, &issuer, client, &resource).await?)
 }

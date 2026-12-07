@@ -111,7 +111,7 @@ pub(crate) async fn csrf(State(state): State<AppState>, req: Request, next: Next
     let Some(tenant) = req.extensions().get::<Tenant>() else {
         return AuthnError::NotFound.into_response();
     };
-    let expected = state.config.tenant_origin(&tenant.slug);
+    let expected = state.config.tenant_origin(tenant);
     let origin_ok = req
         .headers()
         .get(header::ORIGIN)

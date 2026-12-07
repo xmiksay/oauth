@@ -213,7 +213,7 @@ async fn redeem(
         },
     )
     .await?;
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let set = tokens::issue_delegated(
         txn,
         &state.config.master_key,

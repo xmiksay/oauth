@@ -1,5 +1,5 @@
 //! Serves the built Vue SPA (`web/dist`) on tenant hosts (the host gate in
-//! `app.rs` keeps it off the apex unless `APEX_TENANT` puts a tenant there).
+//! `app.rs` keeps it off the apex unless a tenant is placed there).
 //! `/` (the portal / dashboard) and client-side routes under
 //! `/login|logout|device|myaccount|admin` fall back to `index.html` (as does
 //! `/index.html` itself, so every HTML entry point carries the tenant and
@@ -23,7 +23,7 @@ use crate::{build_info, tenancy::Tenant};
 const SPA_AREAS: [&str; 5] = ["login", "logout", "device", "myaccount", "admin"];
 
 /// Name of the `<meta>` carrying the tenant's slug. WHY: the SPA can't tell
-/// the tenant from the host name alone — on the apex (`APEX_TENANT`) the
+/// the tenant from the host name alone — on the apex (the `apex` tenant) the
 /// first label is not a slug.
 pub const TENANT_META: &str = "oauth-tenant";
 

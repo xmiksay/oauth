@@ -67,7 +67,7 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn issuer(&self) -> String {
-        self.state.config.issuer(&self.tenant.slug)
+        self.state.config.issuer(self.tenant)
     }
 
     /// An RFC 6749 §4.1.2.1 error sent back to the (validated) redirect URI;

@@ -56,6 +56,7 @@ mod cols;
 pub mod locks;
 mod m20261205_000001_baseline;
 mod m20261206_000002_application_origins;
+mod m20261207_000003_tenant_placement;
 
 /// The baseline's name, as recorded in `seaql_migrations`.
 pub const BASELINE: &str = m20261205_000001_baseline::NAME;
@@ -100,6 +101,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261205_000001_baseline::Migration),
             Box::new(m20261206_000002_application_origins::Migration),
+            Box::new(m20261207_000003_tenant_placement::Migration),
         ]
     }
 }

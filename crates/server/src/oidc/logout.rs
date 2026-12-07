@@ -91,7 +91,7 @@ async fn verified_hint(
     let Some(raw) = params.get("id_token_hint") else {
         return Ok(None);
     };
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let claims =
         match jwt::verify(&state.db, tenant.id, &issuer, raw, jwt::TYP_ID_TOKEN, false).await {
             Ok(claims) => claims,
@@ -122,12 +122,7 @@ async fn handle(
     let params = params::parse_unique(query.as_bytes()).map_err(OAuthError::invalid_request)?;
     let hint = verified_hint(state, tenant, &params).await?;
     let current = session::from_cookie(&state.db, &state.config, tenant, headers).await?;
-    let confirm = || {
-        redirect::found(&format!(
-            "{}/logout",
-            state.config.tenant_origin(&tenant.slug)
-        ))
-    };
+    let confirm = || redirect::found(&format!("{}/logout", state.config.tenant_base_url(tenant)));
     let Some(hint) = hint else {
         return Ok(confirm());
     };
@@ -160,7 +155,7 @@ async fn handle(
     let url = target.unwrap_or_else(|| {
         format!(
             "{}/logout?signed_out=1",
-            state.config.tenant_origin(&tenant.slug)
+            state.config.tenant_base_url(tenant)
         )
     });
     let mut response = redirect::found(&url);

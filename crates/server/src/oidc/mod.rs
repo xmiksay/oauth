@@ -1,5 +1,6 @@
 //! OAuth 2.1 / OpenID Connect protocol endpoints on each tenant host.
-//! Issuer = the tenant origin `{scheme}://{tenant}.{PUBLIC_URL host}[:port]`.
+//! Issuer = the tenant's base URL (`Config::issuer`: its origin, plus
+//! `/realms/{slug}` for a realm placement).
 
 pub mod assignment;
 mod authorize;

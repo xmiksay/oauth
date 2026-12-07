@@ -2,7 +2,7 @@
 
 use sea_orm::entity::prelude::*;
 
-use crate::enums::MfaPolicy;
+use crate::enums::{MfaPolicy, TenantPlacement};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "tenants")]
@@ -23,6 +23,15 @@ pub struct Model {
     /// `Some(true)` on the system tenant, `None` elsewhere: its UNIQUE key
     /// allows one system tenant (DB CHECK ties it to `is_system`).
     pub system_slot: Option<bool>,
+    /// Where the tenant is served; fixed at creation.
+    pub placement: TenantPlacement,
+    /// The custom host of a `custom` / `custom_realm` tenant, `None`
+    /// otherwise (its host derives from `PUBLIC_URL`).
+    pub host: Option<String>,
+    /// [`TenantPlacement::apex_slot`]: UNIQUE, so one `apex` tenant.
+    pub apex_slot: Option<bool>,
+    /// [`TenantPlacement::custom_slot`]: UNIQUE, so one root tenant per host.
+    pub custom_slot: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

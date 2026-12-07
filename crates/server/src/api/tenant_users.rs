@@ -191,21 +191,10 @@ mod tests {
     use super::*;
 
     fn tenant() -> tenants::Model {
-        let now = chrono::Utc::now().fixed_offset();
-        tenants::Model {
-            id: Uuid::now_v7(),
-            slug: "fabrikam".into(),
-            display_name: "Fabrikam".into(),
-            is_system: false,
-            disabled: false,
-            audit_retention_days: 90,
-            mfa_policy: entity::enums::MfaPolicy::Optional,
-            logout_revokes_refresh_tokens: true,
-            allow_non_expiring_secrets: false,
-            system_slot: None,
-            created_at: now,
-            updated_at: now,
-        }
+        let mut tenant =
+            crate::config::test_tenant("fabrikam", entity::enums::TenantPlacement::Subdomain, None);
+        tenant.display_name = "Fabrikam".into();
+        tenant
     }
 
     #[test]

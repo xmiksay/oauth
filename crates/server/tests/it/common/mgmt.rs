@@ -76,7 +76,7 @@ pub async fn mint_user_token_with(
 ) -> String {
     let client = app_by_client_id(db, tenant.id, builtin_apps::ADMIN_PORTAL).await;
     let api = app_by_client_id(db, tenant.id, builtin_apps::MANAGEMENT_API).await;
-    let issuer = config.issuer(&tenant.slug);
+    let issuer = config.issuer(tenant);
     let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
     // Management tokens are only honoured while their session lives.
     let (session, _cookie) = session::create(
@@ -180,7 +180,7 @@ pub async fn mint_app_token(
         )
         .await;
     }
-    let issuer = config.issuer(&tenant.slug);
+    let issuer = config.issuer(tenant);
     tokens::issue_app_only(db, &config.master_key, tenant, &issuer, &client, &api)
         .await
         .unwrap()

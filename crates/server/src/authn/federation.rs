@@ -54,7 +54,7 @@ pub async fn start(
     let owner = state::Owner::Login { tx_id: tx.row.id };
     match flow::begin(
         &state,
-        &tenant.slug,
+        &tenant,
         &idp,
         owner,
         &tx.row.binding_hash,
@@ -120,8 +120,8 @@ pub(super) fn go(url: &str) -> Response {
 /// Where a callback lands when there is no live transaction to return to
 /// (unknown, expired, replayed or foreign `state`).
 pub(super) fn expired(ctx: &Ctx<'_>) -> Response {
-    let origin = ctx.state.config.tenant_origin(&ctx.tenant.slug);
-    go(&format!("{origin}/login?error=upstream_failed"))
+    let base = ctx.state.config.tenant_base_url(ctx.tenant);
+    go(&format!("{base}/login?error=upstream_failed"))
 }
 
 pub async fn callback(
@@ -185,10 +185,10 @@ pub(super) fn navigate(ctx: &Ctx<'_>, tx_id: Uuid, outcome: Outcome) -> Response
 
 /// `/login?tx=…`, with `&error=code` (a fixed code) on refusal.
 pub(super) fn login_url(ctx: &Ctx<'_>, tx_id: Uuid, error: Option<&str>) -> String {
-    let origin = ctx.state.config.tenant_origin(&ctx.tenant.slug);
+    let base = ctx.state.config.tenant_base_url(ctx.tenant);
     match error {
-        Some(code) => format!("{origin}/login?tx={tx_id}&error={code}"),
-        None => format!("{origin}/login?tx={tx_id}"),
+        Some(code) => format!("{base}/login?tx={tx_id}&error={code}"),
+        None => format!("{base}/login?tx={tx_id}"),
     }
 }
 

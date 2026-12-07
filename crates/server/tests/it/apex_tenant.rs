@@ -1,6 +1,7 @@
-//! `APEX_TENANT`: one regular tenant served on the apex host only (issuer,
-//! endpoints, cookies, CSRF origin, passkey RP ID and built-in SPA URIs on
-//! the apex origin), its subdomain 404, every other tenant unchanged.
+//! The `apex` tenant (adopted from `APEX_TENANT`): one regular tenant served
+//! on the apex host only (issuer, endpoints, cookies, CSRF origin, passkey
+//! RP ID and built-in SPA URIs on the apex origin), its subdomain 404, every
+//! other tenant unchanged.
 
 use crate::common;
 
@@ -20,7 +21,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use oauth_server::{
     app::{self, AppState},
     db,
-    directory::{self, NewTenant, builtin_apps},
+    directory::{self, NewTenant},
 };
 use sea_orm::{EntityTrait, QueryFilter};
 use serde_json::{Value, json};
@@ -298,70 +299,6 @@ async fn the_apex_tenant_cannot_be_disabled() {
 }
 
 #[tokio::test]
-async fn startup_requires_an_enabled_regular_apex_tenant() {
-    let f = Fixture::new().await;
-    let with_apex = |slug: &str| {
-        common::config_with(&f.config.database_url, PUBLIC_URL, &[("APEX_TENANT", slug)]).unwrap()
-    };
-    let err = db::migrate_and_reconcile(&f.db, &with_apex("nope"))
-        .await
-        .unwrap_err();
-    assert!(format!("{err:#}").contains("no such tenant"), "{err:#}");
-    entity::tenants::Entity::update_many()
-        .col_expr(
-            entity::tenants::Column::Disabled,
-            sea_orm::sea_query::Expr::value(true),
-        )
-        .filter(sea_orm::ColumnTrait::eq(
-            &entity::tenants::Column::Slug,
-            "contoso",
-        ))
-        .exec(&f.db)
-        .await
-        .unwrap();
-    let err = db::migrate_and_reconcile(&f.db, &with_apex(T))
-        .await
-        .unwrap_err();
-    assert!(format!("{err:#}").contains("disabled"), "{err:#}");
-    entity::tenants::Entity::update_many()
-        .col_expr(
-            entity::tenants::Column::Disabled,
-            sea_orm::sea_query::Expr::value(false),
-        )
-        .filter(sea_orm::ColumnTrait::eq(
-            &entity::tenants::Column::Slug,
-            "contoso",
-        ))
-        .exec(&f.db)
-        .await
-        .unwrap();
-
-    // Accepted, and the built-in SPAs move to the apex — and back once unset.
-    let admin_uris = || async {
-        let app =
-            common::mgmt::app_by_client_id(&f.db, f.tenant.id, builtin_apps::ADMIN_PORTAL).await;
-        (
-            app.redirect_uris.into_vec(),
-            app.post_logout_redirect_uris.into_vec(),
-        )
-    };
-    db::migrate_and_reconcile(&f.db, &with_apex(T))
-        .await
-        .unwrap();
-    assert_eq!(
-        admin_uris().await,
-        (vec![apex("/admin/callback")], vec![apex("/admin")])
-    );
-    let my = common::mgmt::app_by_client_id(&f.db, f.tenant.id, builtin_apps::MY_ACCOUNT).await;
-    assert_eq!(my.redirect_uris, [apex("/myaccount/callback")]);
-    db::migrate_and_reconcile(&f.db, &f.config).await.unwrap();
-    assert_eq!(
-        admin_uris().await,
-        (vec![at(T, "/admin/callback")], vec![at(T, "/admin")])
-    );
-}
-
-#[tokio::test]
 async fn the_spa_is_told_its_tenant() {
     let (_pg, conn, config) = common::migrated_db_with(&[("APEX_TENANT", T)]).await;
     for slug in [T, "fabrikam"] {
@@ -371,6 +308,7 @@ async fn the_spa_is_told_its_tenant() {
         };
         directory::create_tenant(&conn, &config, new).await.unwrap();
     }
+    db::migrate_and_reconcile(&conn, &config).await.unwrap();
     let dist = tempfile::tempdir().unwrap();
     std::fs::write(
         dist.path().join("index.html"),

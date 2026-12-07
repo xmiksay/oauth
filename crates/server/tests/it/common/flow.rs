@@ -115,7 +115,7 @@ impl Fixture {
         let (pg, db, mut config) = super::migrated(db, &env).await;
         // The fake upstream identity provider listens on plain-http loopback.
         config.idp_allow_http_loopback = true;
-        let tenant = directory::create_tenant(
+        let mut tenant = directory::create_tenant(
             &db,
             &config,
             NewTenant {
@@ -125,6 +125,16 @@ impl Fixture {
         )
         .await
         .unwrap();
+        if config.apex_tenant.is_some() {
+            // Startup adopts `APEX_TENANT` (and moves its built-in SPAs).
+            oauth_server::db::migrate_and_reconcile(&db, &config)
+                .await
+                .unwrap();
+            tenant = directory::find_tenant_by_slug(&db, T)
+                .await
+                .unwrap()
+                .unwrap();
+        }
         let user = add_user(&db, tenant.id, "ann@example.com", false).await;
         let tid = tenant.id;
         use AccessTokenFormat::{Jwt, Opaque};

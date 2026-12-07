@@ -77,13 +77,7 @@ pub async fn complete(
     let reauth = flow::Reauth::of(&tx.req);
     let mapped = group_map::pairs(conn, &idp).await?;
     let finished = flow::finish(
-        ctx.state,
-        &ctx.tenant.slug,
-        &idp,
-        &consumed,
-        params,
-        reauth,
-        &mapped,
+        ctx.state, ctx.tenant, &idp, &consumed, params, reauth, &mapped,
     );
     let claims = match finished.await {
         Ok(claims) => claims,

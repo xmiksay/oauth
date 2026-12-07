@@ -226,7 +226,7 @@ pub async fn passkey_options(
         user_id: user.id,
     };
     let challenge = passkey::challenge::issue(&state.db, tenant.id, scope).await?;
-    let rp = passkey::rp(&state.config, &tenant.slug);
+    let rp = passkey::rp(&state.config, &tenant);
     let existing = store::list(&state.db, tenant.id, user.id).await?;
     let options = passkey::wire::creation_options(
         &rp,
@@ -263,7 +263,7 @@ pub async fn passkey(
         .decode()
         .map_err(|_| AuthnError::Invalid("malformed passkey response".into()))?;
     let name = store::name(body.name.as_deref()).map_err(registration_error)?;
-    let rp = passkey::rp(&state.config, &tenant.slug);
+    let rp = passkey::rp(&state.config, &tenant);
     let registered =
         match passkey::verify_registration(&state.db, &rp, tenant.id, user.id, &registration).await
         {

@@ -93,7 +93,7 @@ async fn handle(
     .await?;
     let verification_uri = format!(
         "{}{VERIFICATION_PATH}",
-        state.config.tenant_origin(&tenant.slug)
+        state.config.tenant_base_url(tenant)
     );
     let complete = format!("{verification_uri}?user_code={}", issued.user_code);
     let body = json!({

@@ -89,7 +89,7 @@ async fn handle(env: &Env<'_>, query: &str) -> OAuthResult<Response> {
     }
 
     // From here on errors go back to the client.
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let state_param = params.get("state").filter(|s| s.len() <= MAX_STATE_LEN);
     let fail = |code: ErrorCode, description: &str| {
         redirect::found(&redirect::error_url(
@@ -204,7 +204,7 @@ async fn to_login(
         },
     )
     .await?;
-    let url = format!("{}/login?tx={id}", state.config.tenant_origin(&tenant.slug));
+    let url = format!("{}/login?tx={id}", state.config.tenant_base_url(tenant));
     let mut response = redirect::found(&url);
     let set = cookie::set(&state.config, Kind::TxBinding, &binding)?;
     response.headers_mut().append(header::SET_COOKIE, set);

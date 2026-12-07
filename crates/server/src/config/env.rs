@@ -143,6 +143,8 @@ fn parse_master_key(raw: &str) -> anyhow::Result<[u8; MASTER_KEY_LEN]> {
 mod tests {
     use std::collections::HashMap;
 
+    use entity::enums::TenantPlacement;
+
     use super::*;
 
     fn key_b64(len: usize) -> String {
@@ -183,24 +185,12 @@ mod tests {
     }
 
     #[test]
-    fn apex_tenant_moves_one_tenant_to_the_apex() {
+    fn apex_tenant_names_the_tenant_to_adopt() {
         let mut env = base_env();
         env.insert("APEX_TENANT", " prod ".into());
         let cfg = parse(&env).unwrap();
         assert_eq!(cfg.apex_tenant.as_deref(), Some("prod"));
-        assert!(cfg.is_apex_tenant("prod") && !cfg.is_apex_tenant("other"));
-        assert_eq!(cfg.tenant_origin("prod"), "https://id.example.com");
-        assert_eq!(cfg.issuer("prod"), "https://id.example.com");
-        assert_eq!(cfg.tenant_rp_id("prod"), "id.example.com");
-        // Every other tenant keeps its subdomain.
-        assert_eq!(cfg.tenant_origin("other"), "https://other.id.example.com");
-        assert_eq!(cfg.tenant_rp_id("other"), "other.id.example.com");
         assert!(format!("{cfg:?}").contains("prod"));
-        env.insert("PUBLIC_URL", "http://localhost:5173".into());
-        env.insert("COOKIE_SECURE", "false".into());
-        let cfg = parse(&env).unwrap();
-        assert_eq!(cfg.tenant_origin("prod"), "http://localhost:5173");
-        assert_eq!(cfg.tenant_rp_id("prod"), "localhost");
     }
 
     #[test]
@@ -275,17 +265,18 @@ mod tests {
     #[test]
     fn public_url_parts() {
         let mut env = base_env();
+        let contoso = super::super::test_tenant("contoso", TenantPlacement::Subdomain, None);
         let cfg = parse(&env).unwrap();
         assert_eq!(
-            cfg.tenant_origin("contoso"),
+            cfg.tenant_origin(&contoso),
             "https://contoso.id.example.com"
         );
-        assert_eq!(cfg.issuer("contoso"), "https://contoso.id.example.com");
+        assert_eq!(cfg.issuer(&contoso), "https://contoso.id.example.com");
         env.insert("PUBLIC_URL", "http://localhost:8080/".into());
         env.insert("COOKIE_SECURE", "false".into());
         env.insert("TRUSTED_PROXY_HEADER", " X-Forwarded-For ".into());
         let cfg = parse(&env).unwrap();
-        assert_eq!(cfg.issuer("contoso"), "http://contoso.localhost:8080");
+        assert_eq!(cfg.issuer(&contoso), "http://contoso.localhost:8080");
         assert!(!cfg.cookie_secure);
         assert_eq!(cfg.trusted_proxy_header.as_deref(), Some("x-forwarded-for"));
     }

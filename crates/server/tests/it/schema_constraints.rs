@@ -6,7 +6,7 @@
 //! are spelled by [`u`]).
 
 use crate::common::{self, flow::Fixture};
-use entity::enums::{KeyStatus, SigningAlg};
+use entity::enums::{KeyStatus, SigningAlg, TenantPlacement};
 use oauth_server::{
     db,
     directory::{self, NewTenant},
@@ -77,6 +77,44 @@ async fn one_system_tenant_and_its_retired_slugs_only() {
         format!("UPDATE tenants SET is_system = false, system_slot = NULL WHERE id = {sys}"),
     ] {
         refused(&f.db, &sql).await;
+    }
+}
+
+#[tokio::test]
+async fn one_apex_tenant_and_one_root_tenant_per_custom_host() {
+    let f = Fixture::new().await;
+    assert_eq!(f.tenant.placement, TenantPlacement::Subdomain);
+    let insert = |slug: &str, cols: &str, vals: &str| {
+        format!(
+            "INSERT INTO tenants (id, slug, display_name, {cols}) VALUES ({}, '{slug}', 'T', {vals})",
+            u(Uuid::now_v7())
+        )
+    };
+    let apex = "placement, apex_slot";
+    accepted(&f.db, &insert("a1", apex, "'apex', TRUE")).await;
+    refused(&f.db, &insert("a2", apex, "'apex', TRUE")).await;
+    let custom = "placement, host, custom_slot";
+    let root = "'custom', 'id.acme.test', 'id.acme.test'";
+    accepted(&f.db, &insert("c1", custom, root)).await;
+    refused(&f.db, &insert("c2", custom, root)).await;
+    // Realm tenants share a host with its root tenant and each other.
+    let realm = "placement, host";
+    for slug in ["r1", "r2"] {
+        accepted(
+            &f.db,
+            &insert(slug, realm, "'custom_realm', 'id.acme.test'"),
+        )
+        .await;
+    }
+    // Each column's own domain.
+    for (slug, cols, vals) in [
+        ("p1", "placement", "'elsewhere'"),
+        ("p2", "placement", "NULL"),
+        ("p3", realm, "'custom', ''"),
+        ("p4", "apex_slot", "FALSE"),
+        ("p5", "custom_slot", "''"),
+    ] {
+        refused(&f.db, &insert(slug, cols, vals)).await;
     }
 }
 

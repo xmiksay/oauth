@@ -144,7 +144,7 @@ async fn deliver(
         user_name: &user.display_name,
         user_email: &user.email,
     };
-    let account_url = format!("{}/myaccount", config.tenant_origin(&tenant.slug));
+    let account_url = format!("{}/myaccount", config.tenant_base_url(tenant));
     let rendered = templates::notice(&ctx, event, facts, &account_url);
     let user_id = user.id.to_string();
     let targets = [

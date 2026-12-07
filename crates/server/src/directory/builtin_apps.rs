@@ -73,8 +73,8 @@ where
 }
 
 /// `(redirect_uris, post_logout_redirect_uris)` of a built-in SPA.
-fn spa_uris(config: &Config, tenant_slug: &str, area: &str) -> (Vec<String>, Vec<String>) {
-    let base = format!("{}/{area}", config.tenant_origin(tenant_slug));
+fn spa_uris(config: &Config, tenant: &tenants::Model, area: &str) -> (Vec<String>, Vec<String>) {
+    let base = format!("{}/{area}", config.tenant_base_url(tenant));
     (vec![format!("{base}/callback")], vec![base])
 }
 
@@ -122,7 +122,7 @@ pub async fn provision(
     }
 
     for (client_id, name, area) in SPAS {
-        let (redirect, post_logout) = spa_uris(config, &tenant.slug, area);
+        let (redirect, post_logout) = spa_uris(config, tenant, area);
         let mut spa = application(tid, client_id, name, ClientType::Public);
         spa.redirect_uris = Set(redirect.into());
         spa.post_logout_redirect_uris = Set(post_logout.into());
@@ -155,8 +155,8 @@ pub async fn provision(
     Ok(())
 }
 
-/// Points every tenant's built-in SPAs at their current origin (a changed
-/// `PUBLIC_URL`, or rows from before subdomain tenancy). Idempotent: rows
+/// Points every tenant's built-in SPAs at their current base URL (a changed
+/// `PUBLIC_URL` or placement, or rows from before subdomain tenancy). Idempotent: rows
 /// that already match are not written. Returns how many apps changed.
 pub async fn reconcile_all(conn: &impl ConnectionTrait, config: &Config) -> anyhow::Result<usize> {
     let tenants = tenants::Entity::find()
@@ -176,7 +176,7 @@ pub async fn reconcile_all(conn: &impl ConnectionTrait, config: &Config) -> anyh
             else {
                 continue;
             };
-            let (redirect, post_logout) = spa_uris(config, &tenant.slug, area);
+            let (redirect, post_logout) = spa_uris(config, tenant, area);
             if *app.redirect_uris == redirect && *app.post_logout_redirect_uris == post_logout {
                 continue;
             }
@@ -198,10 +198,12 @@ pub async fn reconcile_all(conn: &impl ConnectionTrait, config: &Config) -> anyh
 mod tests {
     use std::collections::HashMap;
 
+    use entity::enums::TenantPlacement;
+
     use super::*;
 
     #[test]
-    fn spa_uris_live_on_the_tenant_origin() {
+    fn spa_uris_live_at_the_tenant_base_url() {
         let env = HashMap::from([
             ("DATABASE_URL", "postgres://x".to_owned()),
             ("PUBLIC_URL", "https://id.example.com".to_owned()),
@@ -211,8 +213,17 @@ mod tests {
             ),
         ]);
         let config = Config::from_lookup(|k| env.get(k).cloned()).unwrap();
-        let (redirect, post_logout) = spa_uris(&config, "acme", "admin");
+        let acme = crate::config::test_tenant("acme", TenantPlacement::Subdomain, None);
+        let (redirect, post_logout) = spa_uris(&config, &acme, "admin");
         assert_eq!(redirect, ["https://acme.id.example.com/admin/callback"]);
         assert_eq!(post_logout, ["https://acme.id.example.com/admin"]);
+        // A realm tenant's SPA lives under its realm path.
+        let realm = crate::config::test_tenant("acme", TenantPlacement::ApexRealm, None);
+        let (redirect, post_logout) = spa_uris(&config, &realm, "admin");
+        assert_eq!(
+            redirect,
+            ["https://id.example.com/realms/acme/admin/callback"]
+        );
+        assert_eq!(post_logout, ["https://id.example.com/realms/acme/admin"]);
     }
 }

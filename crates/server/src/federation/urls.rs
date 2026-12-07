@@ -2,7 +2,7 @@
 
 use std::net::IpAddr;
 
-use entity::identity_providers;
+use entity::{identity_providers, tenants};
 use url::{Host, Url};
 
 use super::resolve;
@@ -63,9 +63,9 @@ pub fn discovery_url(idp: &identity_providers::Model) -> String {
     }
 }
 
-/// Our redirect URI at every upstream: the tenant's canonical host only.
-pub fn callback_url(config: &Config, tenant_slug: &str) -> String {
-    format!("{}/federation/callback", config.tenant_origin(tenant_slug))
+/// Our redirect URI at every upstream: the tenant's canonical address only.
+pub fn callback_url(config: &Config, tenant: &tenants::Model) -> String {
+    format!("{}/federation/callback", config.tenant_base_url(tenant))
 }
 
 #[cfg(test)]

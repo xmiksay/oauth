@@ -140,9 +140,9 @@ pub async fn enter(
         },
     )
     .await?;
-    let origin = state.config.tenant_origin(&tenant.slug);
+    let base = state.config.tenant_base_url(&tenant);
     Ok(Outcome::Redirect {
-        url: format!("{origin}/login?tx={id}"),
+        url: format!("{base}/login?tx={id}"),
         cookies: vec![cookie::set(&state.config, Kind::TxBinding, &binding)?],
     })
 }
@@ -164,10 +164,10 @@ async fn find(
     Ok(client.map(|c| (row, c)))
 }
 
-/// `{origin}/device?{query}` — where a device sign-in ends.
+/// `{base}/device?{query}` — where a device sign-in ends.
 pub fn result_url(ctx: &Ctx<'_>, query: &str) -> String {
-    let origin = ctx.state.config.tenant_origin(&ctx.tenant.slug);
-    format!("{origin}/device?{query}")
+    let base = ctx.state.config.tenant_base_url(ctx.tenant);
+    format!("{base}/device?{query}")
 }
 
 /// Approves the device request with the session the browser now has;

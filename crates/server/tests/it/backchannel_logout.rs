@@ -126,7 +126,7 @@ async fn logout_notifies_the_rp_with_a_signed_logout_token() {
     assert_eq!(received.len(), 1);
     let header = jsonwebtoken::decode_header(&received[0]).unwrap();
     assert_eq!(header.typ.as_deref(), Some(token::TYP));
-    let issuer = f.config.issuer(&f.tenant.slug);
+    let issuer = f.config.issuer(&f.tenant);
     let claims = jwt::verify(&f.db, f.tenant.id, &issuer, &received[0], token::TYP, true)
         .await
         .unwrap();

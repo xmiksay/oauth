@@ -10,23 +10,17 @@ use oauth_server::{
     app::{self, AppState},
     build_info, metrics,
 };
-use sea_orm::DatabaseConnection;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn requests_are_counted_with_bounded_labels() {
     let handle = metrics::install().unwrap();
-    let app = app::router(
-        AppState::new(
-            DatabaseConnection::default(),
-            common::test_config("postgres://unused", common::PUBLIC_URL),
-            true,
-        ),
-        common::no_web_dist(),
-    );
+    // The apex looks its `apex` tenant up (there is none: 404).
+    let (_db, conn, config) = common::migrated_db().await;
+    let app = app::router(AppState::new(conn, config, true), common::no_web_dist());
     common::get(&app, "/healthz").await;
     common::get(&app, "/healthz").await;
-    // On the apex (no tenant lookup, so no database needed): both 404.
+    // On the apex without an apex tenant: both 404.
     let apex = common::PUBLIC_URL;
     common::get(&app, &format!("{apex}/admin/users")).await;
     common::get(&app, &format!("{apex}/no/such/file.js")).await;

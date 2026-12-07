@@ -61,7 +61,7 @@ pub async fn options(
         user_id: tx.row.user_id.filter(|_| tx.row.stage == LoginStage::Mfa),
     };
     let challenge = passkey::challenge::issue(&state.db, tenant.id, scope).await?;
-    let rp = passkey::rp(&state.config, &tenant.slug);
+    let rp = passkey::rp(&state.config, &tenant);
     let body = passkey::wire::request_options(&rp, &challenge, &allow);
     Ok(no_store(axum::response::IntoResponse::into_response(Json(
         body,
@@ -135,7 +135,7 @@ pub async fn submit(
         (LoginStage::Mfa, Some(user)) => Owner::User(user.id),
         (_, user) => Owner::Handle(user.as_ref().and_then(|u| u.webauthn_handle.as_deref())),
     };
-    let rp = passkey::rp(&state.config, &tenant.slug);
+    let rp = passkey::rp(&state.config, &tenant);
     let audited_user = owner_user.as_ref().map(|u| u.id);
     let verified =
         match passkey::verify_assertion(conn, &rp, tenant.id, &assertion, scope, credential, owner)

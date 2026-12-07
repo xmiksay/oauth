@@ -16,7 +16,7 @@ pub async fn configuration(
     State(state): State<AppState>,
     tenant: Tenant,
 ) -> Json<serde_json::Value> {
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(&tenant);
     let ep = |path: &str| format!("{issuer}/{path}");
     Json(json!({
         "issuer": issuer,

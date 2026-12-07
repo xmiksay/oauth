@@ -102,33 +102,17 @@ impl PublicUrl {
         self.https
     }
 
-    fn scheme(&self) -> &'static str {
+    pub(super) fn scheme(&self) -> &'static str {
         if self.https { "https" } else { "http" }
     }
 
-    fn port_suffix(&self) -> String {
+    pub(super) fn port_suffix(&self) -> String {
         self.port.map(|p| format!(":{p}")).unwrap_or_default()
     }
 
     /// `scheme://host[:port]` of the apex.
     pub fn origin(&self) -> String {
         format!("{}://{}{}", self.scheme(), self.host, self.port_suffix())
-    }
-
-    /// `scheme://{slug}.host[:port]`: a tenant's origin (and OIDC issuer).
-    pub fn tenant_origin(&self, slug: &str) -> String {
-        format!(
-            "{}://{slug}.{}{}",
-            self.scheme(),
-            self.host,
-            self.port_suffix()
-        )
-    }
-
-    /// `{slug}.host`: a tenant's WebAuthn RP ID (its host without the port;
-    /// each tenant host is its own RP, so passkeys never cross tenants).
-    pub fn tenant_rp_id(&self, slug: &str) -> String {
-        format!("{slug}.{}", self.host)
     }
 
     /// The apex DNS name (lower case, no port).
@@ -193,10 +177,9 @@ mod tests {
     fn origins() {
         let u = url("https://ID.Example.com/");
         assert_eq!(u.origin(), "https://id.example.com");
-        assert_eq!(u.tenant_origin("acme"), "https://acme.id.example.com");
+        assert_eq!(u.origin_of("x.test"), "https://x.test");
         let u = url("http://localhost:5173");
-        assert_eq!(u.tenant_origin("acme"), "http://acme.localhost:5173");
-        assert_eq!(u.tenant_rp_id("acme"), "acme.localhost");
+        assert_eq!(u.origin_of("acme.localhost"), "http://acme.localhost:5173");
         assert!(!u.is_https());
         // Default ports are dropped: browsers never send them.
         assert_eq!(url("https://x.test:443").origin(), "https://x.test");

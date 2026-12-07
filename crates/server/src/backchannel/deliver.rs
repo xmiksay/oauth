@@ -98,7 +98,7 @@ impl Courier for Notifier {
             .as_deref()
             .and_then(|uri| urls::checked(uri, self.allow_http_loopback))
             .ok_or(MailError::Permanent)?;
-        let issuer = config.issuer(&tenant.slug);
+        let issuer = config.issuer(tenant);
         let claims = token::claims(&token::Input {
             issuer: &issuer,
             client_id: &app.client_id,

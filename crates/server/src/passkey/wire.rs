@@ -205,10 +205,10 @@ pub fn view(c: &webauthn_credentials::Model) -> Value {
     })
 }
 
-pub fn rp(config: &crate::config::Config, slug: &str) -> Rp {
+pub fn rp(config: &crate::config::Config, tenant: &entity::tenants::Model) -> Rp {
     webauthn::Rp {
-        id: config.tenant_rp_id(slug),
-        origin: config.tenant_origin(slug),
+        id: config.tenant_rp_id(tenant),
+        origin: config.tenant_origin(tenant),
     }
 }
 

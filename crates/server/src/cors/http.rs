@@ -25,7 +25,7 @@ const MAX_AGE_SECS: &str = "600";
 fn cross_origin<'a>(state: &AppState, tenant: &Tenant, headers: &'a HeaderMap) -> Option<&'a str> {
     let mut values = headers.get_all(header::ORIGIN).iter();
     let origin = values.next()?.to_str().ok()?;
-    if values.next().is_some() || origin == state.config.tenant_origin(&tenant.slug) {
+    if values.next().is_some() || origin == state.config.tenant_origin(tenant) {
         return None;
     }
     Some(origin)

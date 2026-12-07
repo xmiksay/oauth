@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use entity::{
-    enums::{DirectoryRole, MfaPolicy},
+    enums::{DirectoryRole, MfaPolicy, TenantPlacement},
     tenants,
 };
 use sea_orm::{
@@ -43,7 +43,7 @@ pub fn view(config: &Config, t: &tenants::Model) -> Value {
     json!({
         "id": t.id,
         "slug": t.slug,
-        "origin": config.tenant_origin(&t.slug),
+        "origin": config.tenant_base_url(t),
         "display_name": t.display_name,
         "is_system": t.is_system,
         "disabled": t.disabled,
@@ -270,11 +270,13 @@ pub async fn update(
     Path(slug): Path<String>,
     Json(body): Json<UpdateTenant>,
 ) -> AppResult<axum::Json<Value>> {
-    // Startup refuses a disabled APEX_TENANT, so disabling it would stop
-    // every new replica.
-    if body.disabled == Some(true) && state.config.is_apex_tenant(&slug) {
+    // The apex would serve nothing (placements are fixed, so no other
+    // tenant can take it over).
+    if body.disabled == Some(true)
+        && by_slug(&state.db, &slug).await?.placement == TenantPlacement::Apex
+    {
         return Err(AppError::Forbidden(
-            "the apex tenant (APEX_TENANT) cannot be disabled".into(),
+            "the apex tenant cannot be disabled".into(),
         ));
     }
     if body.disabled == Some(false) {

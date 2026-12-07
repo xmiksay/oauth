@@ -84,7 +84,7 @@ pub async fn options(
         user_id: user.id,
     };
     let challenge = passkey::challenge::issue(&state.db, tenant.id, scope).await?;
-    let rp = passkey::rp(&state.config, &tenant.slug);
+    let rp = passkey::rp(&state.config, &tenant);
     let options =
         passkey::wire::creation_options(&rp, &tenant.display_name, &user, &handle, &challenge, &[]);
     Ok(no_store(Json(options).into_response()))
@@ -115,7 +115,7 @@ pub async fn accept(
         .map_err(|_| AuthnError::Invalid("malformed passkey response".into()))?;
     let name = store::name(body.name.as_deref()).map_err(registration_error)?;
     let (peeked, _) = invited(&ctx, &body.token).await?;
-    let rp = passkey::rp(&state.config, &tenant.slug);
+    let rp = passkey::rp(&state.config, &tenant);
     let registered =
         passkey::verify_registration(&state.db, &rp, tenant.id, peeked.user_id, &registration)
             .await

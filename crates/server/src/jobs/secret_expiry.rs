@@ -184,7 +184,7 @@ async fn warn(
         .context("secret of a missing application")?;
     let manage_url = format!(
         "{}/admin/app-registrations/{}/secrets",
-        config.tenant_origin(&tenant.slug),
+        config.tenant_base_url(tenant),
         app.id
     );
     let expires = expires_at

@@ -201,7 +201,7 @@ async fn authenticate(
     let unauthorized = |msg: &str| AppError::Unauthorized(msg.to_owned());
     let token = bearer(headers).ok_or_else(|| unauthorized("bearer token required"))?;
     let conn = &state.db;
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let found = inspect::access_token(conn, tenant.id, &issuer, token)
         .await?
         .ok_or_else(|| unauthorized("token is invalid or expired"))?;

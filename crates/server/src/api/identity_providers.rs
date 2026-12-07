@@ -58,7 +58,7 @@ fn view(state: &AppState, caller: &Caller, idp: &identity_providers::Model) -> V
         "allowed_tenants": idp.allowed_tenants,
         "trust_upstream_email": idp.trust_upstream_email,
         "managed": idp.managed,
-        "redirect_uri": urls::callback_url(&state.config, &caller.tenant.slug),
+        "redirect_uri": urls::callback_url(&state.config, &caller.tenant),
         "created_at": ts(&idp.created_at),
         "updated_at": ts(&idp.updated_at),
     })

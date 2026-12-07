@@ -108,21 +108,10 @@ mod tests {
 
     #[test]
     fn only_the_system_tenant_retires_slugs() {
-        let now = chrono::Utc::now().fixed_offset();
-        let mut tenant = tenants::Model {
-            id: uuid::Uuid::now_v7(),
-            slug: "login".into(),
-            display_name: "System".into(),
-            is_system: true,
-            disabled: false,
-            audit_retention_days: 90,
-            mfa_policy: entity::enums::MfaPolicy::Optional,
-            logout_revokes_refresh_tokens: true,
-            allow_non_expiring_secrets: false,
-            system_slot: Some(true),
-            created_at: now,
-            updated_at: now,
-        };
+        let mut tenant =
+            crate::config::test_tenant("login", entity::enums::TenantPlacement::Subdomain, None);
+        tenant.is_system = true;
+        tenant.system_slot = Some(true);
         assert!(may_retire(&tenant).is_ok());
         tenant.is_system = false;
         tenant.system_slot = None;

@@ -39,7 +39,7 @@ pub async fn send(
     // the way to the SPA page sees the token.
     let link = format!(
         "{}{}#token={token}",
-        config.tenant_origin(&tenant.slug),
+        config.tenant_base_url(tenant),
         page(purpose)
     );
     let ttl = tokens::ttl(purpose);

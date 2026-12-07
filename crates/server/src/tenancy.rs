@@ -1,7 +1,8 @@
-//! Tenant resolution from the request host: tenant `t` lives only at
-//! `t.{PUBLIC_URL host}[:port]`, except the `APEX_TENANT`, which lives only
-//! on the apex. Without one the apex only redirects to the system tenant's
-//! admin portal. Either way the apex receives the Telegram webhook (which
+//! Tenant resolution from the request host, by the tenants' stored
+//! placement: a `subdomain` tenant `t` lives only at
+//! `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex. Without
+//! one the apex only redirects to the system tenant's admin portal. (Realm
+//! and custom placements are not served yet.) Either way the apex receives the Telegram webhook (which
 //! belongs to no tenant). `X-Forwarded-Host` / `Forwarded` are
 //! ignored on purpose: the issuer is derived from the host, and a client
 //! that could pick it would mint itself another tenant's origin.
@@ -15,8 +16,8 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use entity::tenants;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use entity::{enums::TenantPlacement, tenants};
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
 
 use crate::{
     app::AppState,
@@ -63,41 +64,48 @@ fn host_kind(state: &AppState, uri: &Uri, headers: &HeaderMap) -> HostKind {
         .map_or(HostKind::Foreign, |a| state.config.public_url.host_kind(a))
 }
 
-async fn active(state: &AppState, slug: &str) -> Result<Option<Tenant>, AppError> {
-    // Startup refuses enabled tenants with a now-invalid or retired slug;
-    // this also covers one re-enabled at runtime (`www` must never serve a
-    // sign-in page, nor a regular tenant a former system issuer).
+/// The tenant matching `filter` that the host may serve, if any (enabled or
+/// not, see [`servable`]).
+async fn find(state: &AppState, filter: Condition) -> Result<Option<tenants::Model>, AppError> {
     Ok(tenants::Entity::find()
-        .filter(tenants::Column::Slug.eq(slug))
+        .filter(filter)
         .filter(directory::servable_tenant())
         .one(&state.db)
         .await
-        .context("looking up tenant")?
-        .filter(|t| {
-            !t.disabled
-                && (t.is_system
-                    || slug::validate(&t.slug, &state.config.system_tenant_slug).is_ok())
-        })
-        .map(|t| Tenant(Arc::new(t))))
+        .context("looking up tenant")?)
 }
 
-/// Runs `req` with the active tenant `slug` resolved, or 404.
-async fn serve(state: &AppState, slug: &str, mut req: Request, next: Next) -> Response {
-    match active(state, slug).await {
-        Ok(Some(tenant)) => {
-            req.extensions_mut().insert(tenant);
+/// Startup refuses enabled tenants with a now-invalid or retired slug; this
+/// also covers one re-enabled at runtime (`www` must never serve a sign-in
+/// page, nor a regular tenant a former system issuer).
+fn servable(state: &AppState, t: &tenants::Model) -> bool {
+    !t.disabled
+        && (t.is_system || slug::validate(&t.slug, &state.config.system_tenant_slug).is_ok())
+}
+
+/// Runs `req` with `tenant` resolved, or 404 when it can't be served.
+async fn serve(
+    state: &AppState,
+    tenant: Result<Option<tenants::Model>, AppError>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    match tenant {
+        Ok(Some(tenant)) if servable(state, &tenant) => {
+            req.extensions_mut().insert(Tenant(Arc::new(tenant)));
             next.run(req).await
         }
-        Ok(None) => AppError::NotFound.into_response(),
+        Ok(_) => AppError::NotFound.into_response(),
         Err(err) => err.into_response(),
     }
 }
 
-/// Gate in front of every host-scoped route: tenant hosts get their
-/// [`Tenant`] resolved (the `APEX_TENANT` on the apex only, its subdomain is
-/// 404, so it has exactly one origin). The apex passes the Telegram webhook
-/// on (without a tenant); without an `APEX_TENANT` it answers `GET /` with a
-/// redirect to the system admin portal. Everything else is 404.
+/// Gate in front of every host-scoped route: a tenant host gets its
+/// `subdomain` tenant resolved into a [`Tenant`]; the apex its `apex`
+/// tenant (whose subdomain is 404, so it has exactly one origin). The apex
+/// passes the Telegram webhook on (without a tenant); without an `apex`
+/// tenant it answers `GET /` with a redirect to the system admin portal.
+/// Everything else is 404.
 pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Next) -> Response {
     // Proxies and servers may disagree on which of several `Host`s counts
     // (RFC 9112 §3.2: such a request is invalid), so none is believed.
@@ -107,24 +115,27 @@ pub async fn resolve_host(State(state): State<AppState>, req: Request, next: Nex
     let webhook = req.uri().path() == webhook::PATH;
     match host_kind(&state, req.uri(), req.headers()) {
         HostKind::Tenant(_) if webhook => AppError::NotFound.into_response(),
-        HostKind::Tenant(slug) if state.config.is_apex_tenant(&slug) => {
-            AppError::NotFound.into_response()
+        HostKind::Tenant(slug) => {
+            let filter = Condition::all()
+                .add(tenants::Column::Slug.eq(slug))
+                .add(tenants::Column::Placement.eq(TenantPlacement::Subdomain));
+            let tenant = find(&state, filter).await;
+            serve(&state, tenant, req, next).await
         }
-        HostKind::Tenant(slug) => serve(&state, &slug, req, next).await,
         HostKind::Apex if webhook => next.run(req).await,
-        HostKind::Apex => match state.config.apex_tenant.clone() {
-            Some(slug) => serve(&state, &slug, req, next).await,
-            None if req.uri().path() == "/"
-                && matches!(*req.method(), Method::GET | Method::HEAD) =>
-            {
-                let admin = format!(
-                    "{}/admin",
-                    state.config.tenant_origin(&state.config.system_tenant_slug)
-                );
-                redirect::found(&admin)
+        HostKind::Apex => {
+            let filter = Condition::all().add(tenants::Column::Placement.eq(TenantPlacement::Apex));
+            match find(&state, filter).await {
+                Ok(None)
+                    if req.uri().path() == "/"
+                        && matches!(*req.method(), Method::GET | Method::HEAD) =>
+                {
+                    let admin = format!("{}/admin", state.config.system_tenant_base_url());
+                    redirect::found(&admin)
+                }
+                apex => serve(&state, apex, req, next).await,
             }
-            None => AppError::NotFound.into_response(),
-        },
+        }
         HostKind::Foreign => AppError::NotFound.into_response(),
     }
 }

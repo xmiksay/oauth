@@ -74,7 +74,7 @@ pub async fn begin(
         user_id: user.id,
     };
     let challenge = passkey::challenge::issue(&state.db, user.tenant_id, scope).await?;
-    let rp = passkey::rp(&state.config, &caller.tenant.slug);
+    let rp = passkey::rp(&state.config, &caller.tenant);
     Ok(axum::Json(passkey::wire::creation_options(
         &rp,
         &caller.tenant.display_name,
@@ -106,7 +106,7 @@ pub async fn finish(
         .decode()
         .map_err(|_| AppError::BadRequest("malformed passkey response".into()))?;
     let name = store::name(body.name.as_deref()).map_err(passkey_error)?;
-    let rp = passkey::rp(&state.config, &caller.tenant.slug);
+    let rp = passkey::rp(&state.config, &caller.tenant);
     let registered =
         passkey::verify_registration(&state.db, &rp, tenant_id, user_id, &registration)
             .await

@@ -6,6 +6,7 @@ pub use sea_orm;
 pub mod enums;
 pub mod fold;
 pub mod origins;
+mod placement;
 mod string_list;
 
 pub use string_list::StringList;

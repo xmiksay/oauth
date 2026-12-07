@@ -13,6 +13,7 @@
 
 mod common;
 
+mod apex_adoption;
 mod apex_tenant;
 mod apex_tenant_origins;
 mod app_invariants;

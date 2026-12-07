@@ -100,7 +100,7 @@ async fn handle(
         }));
     }
 
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let Some(found) = inspect::access_token(&state.db, tenant.id, &issuer, token).await? else {
         return Ok(inactive());
     };

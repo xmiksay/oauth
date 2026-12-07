@@ -28,8 +28,8 @@ use crate::{
 };
 
 fn back(ctx: &Ctx<'_>, query: &str) -> Response {
-    let origin = ctx.state.config.tenant_origin(&ctx.tenant.slug);
-    go(&format!("{origin}/myaccount/security?{query}"))
+    let base = ctx.state.config.tenant_base_url(ctx.tenant);
+    go(&format!("{base}/myaccount/security?{query}"))
 }
 
 async fn record(
@@ -112,7 +112,7 @@ pub async fn complete(
     }
     let claims = match flow::finish(
         ctx.state,
-        &ctx.tenant.slug,
+        ctx.tenant,
         &idp,
         &consumed,
         params,

@@ -1,6 +1,7 @@
 //! Runtime configuration, read once from environment variables at startup
 //! (parsing in `env.rs`, `PUBLIC_URL` and host matching in `public_url.rs`).
 
+mod address;
 mod env;
 mod public_url;
 mod smtp;
@@ -9,7 +10,9 @@ mod telegram;
 use std::{fmt, net::SocketAddr, path::PathBuf, str::FromStr};
 
 use anyhow::bail;
+use entity::{enums::TenantPlacement, tenants};
 
+pub use address::REALMS_PREFIX;
 pub use public_url::{HostKind, PublicUrl};
 pub use smtp::SmtpConfig;
 pub use telegram::TelegramConfig;
@@ -37,8 +40,9 @@ impl FromStr for LogFormat {
 #[derive(Clone)]
 pub struct Config {
     pub database_url: String,
-    /// Externally visible apex origin; tenant `t` lives at (and is the
-    /// issuer) `{scheme}://t.{host}[:port]`.
+    /// Externally visible apex origin. Every tenant address follows its
+    /// scheme and port; its host is the apex for the placements that have
+    /// no custom host (see [`Config::tenant_base_url`]).
     pub public_url: PublicUrl,
     /// AES-256-GCM key wrapping signing keys and TOTP secrets at rest.
     pub master_key: [u8; MASTER_KEY_LEN],
@@ -65,9 +69,10 @@ pub struct Config {
     /// `SYSTEM_TENANT_RENAME=1`: startup renames a stored system tenant
     /// whose slug differs from `system_tenant_slug` instead of refusing.
     pub system_tenant_rename: bool,
-    /// `APEX_TENANT`: slug of a regular tenant served on the apex host
-    /// (`PUBLIC_URL` itself) instead of its own subdomain; `None` = the apex
-    /// only redirects to the system admin portal.
+    /// `APEX_TENANT`: slug of a regular tenant startup adopts as the `apex`
+    /// tenant (`directory::adopt_apex_tenant`) when none is stored yet;
+    /// ignored after that. Which tenant the apex serves is its stored
+    /// placement, not this.
     pub apex_tenant: Option<String>,
     /// Upstream identity providers may use plain `http://` on loopback
     /// hosts. Derived from an `http://` `PUBLIC_URL` (local development);
@@ -126,30 +131,45 @@ impl Config {
         Ok(())
     }
 
-    /// Whether `tenant_slug` is the `APEX_TENANT`, served on the apex host.
-    pub fn is_apex_tenant(&self, tenant_slug: &str) -> bool {
-        self.apex_tenant.as_deref() == Some(tenant_slug)
+    /// Host of a tenant (no port): where it is served, and its WebAuthn
+    /// RP ID. With [`Self::tenant_origin`] and [`Self::tenant_base_url`]
+    /// the one derivation of a tenant's address from its placement:
+    /// everything deriving a tenant's URL, issuer, CSRF / CORS origin or RP
+    /// ID goes through these.
+    pub fn tenant_host(&self, tenant: &tenants::Model) -> String {
+        self.public_url
+            .tenant_host(tenant.placement, tenant.host.as_deref(), &tenant.slug)
     }
 
-    /// Origin of a tenant: its OIDC issuer, the only `Origin` its login API
-    /// accepts, and the base of its SPA URLs. The one place that knows the
-    /// `APEX_TENANT` lives on the apex: everything deriving a tenant's URL,
-    /// issuer, CSRF / CORS origin or RP ID goes through here.
-    pub fn tenant_origin(&self, tenant_slug: &str) -> String {
-        if self.is_apex_tenant(tenant_slug) {
-            self.public_url.origin()
-        } else {
-            self.public_url.tenant_origin(tenant_slug)
-        }
+    /// Origin of a tenant's host: the only `Origin` its login API accepts,
+    /// its own origin for CORS, its WebAuthn origin.
+    pub fn tenant_origin(&self, tenant: &tenants::Model) -> String {
+        self.public_url.origin_of(&self.tenant_host(tenant))
+    }
+
+    /// Base URL of a tenant: its origin, plus `/realms/{slug}` for a realm
+    /// placement. Its OIDC issuer and the base of every URL it hands out
+    /// (SPA pages, email links, redirect URIs, federation callback).
+    pub fn tenant_base_url(&self, tenant: &tenants::Model) -> String {
+        self.public_url
+            .tenant_base_url(tenant.placement, tenant.host.as_deref(), &tenant.slug)
+    }
+
+    /// OIDC issuer of a tenant (= its base URL).
+    pub fn issuer(&self, tenant: &tenants::Model) -> String {
+        self.tenant_base_url(tenant)
     }
 
     /// WebAuthn RP ID of a tenant (its host, no port).
-    pub fn tenant_rp_id(&self, tenant_slug: &str) -> String {
-        if self.is_apex_tenant(tenant_slug) {
-            self.public_url.host().to_owned()
-        } else {
-            self.public_url.tenant_rp_id(tenant_slug)
-        }
+    pub fn tenant_rp_id(&self, tenant: &tenants::Model) -> String {
+        self.tenant_host(tenant)
+    }
+
+    /// Base URL of the system tenant, which is always on its subdomain
+    /// (`SYSTEM_TENANT_SLUG`): known without loading it.
+    pub fn system_tenant_base_url(&self) -> String {
+        self.public_url
+            .tenant_base_url(TenantPlacement::Subdomain, None, &self.system_tenant_slug)
     }
 
     /// Whether email can be sent (verification, reset, invites, notices).
@@ -161,9 +181,111 @@ impl Config {
     pub fn telegram_enabled(&self) -> bool {
         self.telegram.is_some()
     }
+}
 
-    /// OIDC issuer of a tenant (= its origin, no path).
-    pub fn issuer(&self, tenant_slug: &str) -> String {
-        self.tenant_origin(tenant_slug)
+/// A tenant row placed `placement` (unit tests of the derivation).
+#[cfg(test)]
+pub(crate) fn test_tenant(
+    slug: &str,
+    placement: TenantPlacement,
+    host: Option<&str>,
+) -> tenants::Model {
+    let now = chrono::Utc::now().fixed_offset();
+    tenants::Model {
+        id: uuid::Uuid::now_v7(),
+        slug: slug.to_owned(),
+        display_name: slug.to_owned(),
+        is_system: false,
+        disabled: false,
+        audit_retention_days: 90,
+        mfa_policy: entity::enums::MfaPolicy::Optional,
+        logout_revokes_refresh_tokens: true,
+        allow_non_expiring_secrets: false,
+        system_slot: None,
+        placement,
+        host: host.map(str::to_owned),
+        apex_slot: placement.apex_slot(),
+        custom_slot: placement.custom_slot(host),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(public_url: &str) -> Config {
+        let env = std::collections::HashMap::from([
+            ("DATABASE_URL", "postgres://x".to_owned()),
+            ("PUBLIC_URL", public_url.to_owned()),
+            (
+                "OAUTH_MASTER_KEY",
+                "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=".to_owned(),
+            ),
+            (
+                "COOKIE_SECURE",
+                (!public_url.starts_with("http:")).to_string(),
+            ),
+        ]);
+        Config::from_lookup(|k| env.get(k).cloned()).unwrap()
+    }
+
+    #[test]
+    fn issuer_is_the_base_url_and_origin_rp_id_the_host() {
+        use TenantPlacement::*;
+        let cfg = config("https://id.example.com:8443");
+        for (placement, host, origin, issuer, rp_id) in [
+            (
+                Subdomain,
+                None,
+                "https://acme.id.example.com:8443",
+                "https://acme.id.example.com:8443",
+                "acme.id.example.com",
+            ),
+            (
+                Apex,
+                None,
+                "https://id.example.com:8443",
+                "https://id.example.com:8443",
+                "id.example.com",
+            ),
+            (
+                ApexRealm,
+                None,
+                "https://id.example.com:8443",
+                "https://id.example.com:8443/realms/acme",
+                "id.example.com",
+            ),
+            (
+                Custom,
+                Some("login.acme.test"),
+                "https://login.acme.test:8443",
+                "https://login.acme.test:8443",
+                "login.acme.test",
+            ),
+            (
+                CustomRealm,
+                Some("login.acme.test"),
+                "https://login.acme.test:8443",
+                "https://login.acme.test:8443/realms/acme",
+                "login.acme.test",
+            ),
+        ] {
+            let t = test_tenant("acme", placement, host);
+            assert_eq!(cfg.tenant_origin(&t), origin, "{placement:?}");
+            assert_eq!(cfg.tenant_base_url(&t), issuer, "{placement:?}");
+            assert_eq!(cfg.issuer(&t), issuer, "{placement:?}");
+            assert_eq!(cfg.tenant_rp_id(&t), rp_id, "{placement:?}");
+            assert_eq!(cfg.tenant_host(&t), rp_id, "{placement:?}");
+        }
+    }
+
+    #[test]
+    fn the_system_tenant_is_on_its_subdomain() {
+        assert_eq!(
+            config("http://localhost:5173").system_tenant_base_url(),
+            "http://system.localhost:5173"
+        );
     }
 }

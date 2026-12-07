@@ -118,7 +118,7 @@ async fn verify_passkey(
         purpose: WebauthnPurpose::Reauth,
         user_id: user.id,
     };
-    let rp = passkey::rp(&state.config, &caller.tenant.slug);
+    let rp = passkey::rp(&state.config, &caller.tenant);
     let result = passkey::verify_assertion(
         &state.db,
         &rp,
@@ -170,7 +170,7 @@ pub async fn options(
         user_id: user.id,
     };
     let challenge = passkey::challenge::issue(&state.db, user.tenant_id, scope).await?;
-    let rp = passkey::rp(&state.config, &caller.tenant.slug);
+    let rp = passkey::rp(&state.config, &caller.tenant);
     Ok(axum::Json(passkey::wire::request_options(
         &rp,
         &challenge,

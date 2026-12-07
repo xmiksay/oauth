@@ -83,7 +83,7 @@ pub async fn link(
     let hash = secret::hash(&binding);
     match flow::begin(
         &state,
-        &caller.tenant.slug,
+        &caller.tenant,
         &idp,
         owner,
         &hash,

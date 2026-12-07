@@ -43,7 +43,7 @@ async fn handle(
 ) -> OAuthResult<serde_json::Map<String, serde_json::Value>> {
     let token =
         bearer(headers).ok_or_else(|| OAuthError::invalid_token("bearer token required"))?;
-    let issuer = state.config.issuer(&tenant.slug);
+    let issuer = state.config.issuer(tenant);
     let token_claims = tokens::inspect::access_token(&state.db, tenant.id, &issuer, token)
         .await?
         .ok_or_else(|| OAuthError::invalid_token("token is invalid or expired"))?

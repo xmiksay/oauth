@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use entity::{enums::IdpKind, identity_providers};
+use entity::{enums::IdpKind, identity_providers, tenants};
 use url::Url;
 use uuid::Uuid;
 
@@ -65,7 +65,7 @@ fn upstream(state: &AppState) -> Result<&super::Upstream, Failure> {
 /// state). `Ok(Err(_))` = the provider failed.
 pub async fn begin(
     state: &AppState,
-    tenant_slug: &str,
+    tenant: &tenants::Model,
     idp: &identity_providers::Model,
     owner: Owner,
     binding_hash: &[u8],
@@ -101,10 +101,7 @@ pub async fn begin(
         .append_pair("response_type", "code")
         .append_pair("response_mode", "query")
         .append_pair("client_id", &idp.client_id)
-        .append_pair(
-            "redirect_uri",
-            &urls::callback_url(&state.config, tenant_slug),
-        )
+        .append_pair("redirect_uri", &urls::callback_url(&state.config, tenant))
         .append_pair("scope", &idp.scopes.join(" "))
         .append_pair("state", &started.state)
         .append_pair("nonce", &started.nonce)
@@ -135,7 +132,7 @@ pub async fn begin(
 /// [`Failure`].
 pub async fn finish(
     state: &AppState,
-    tenant_slug: &str,
+    tenant: &tenants::Model,
     idp: &identity_providers::Model,
     consumed: &Consumed,
     params: &HashMap<String, String>,
@@ -164,7 +161,7 @@ pub async fn finish(
         tracing::error!(error = ?err, "identity provider secret can't be unsealed");
         Failure("secret_unsealable")
     })?;
-    let redirect_uri = urls::callback_url(&state.config, tenant_slug);
+    let redirect_uri = urls::callback_url(&state.config, tenant);
     let exchange = Exchange {
         code,
         redirect_uri: &redirect_uri,
