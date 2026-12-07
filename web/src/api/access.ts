@@ -7,6 +7,7 @@ import type {
   AppRoleAssignment,
   AuditEvent,
   ConsentGrant,
+  CreatablePlacement,
   PageQuery,
   Paged,
   PrincipalType,
@@ -94,6 +95,10 @@ export const tenants = {
     display_name: string
     admin_email: string
     admin_display_name?: string
+    /** Default `subdomain`; fixed at creation. */
+    placement?: CreatablePlacement
+    /** Only (and required) with `custom` / `custom_realm`. */
+    host?: string
   }) => authed<CreatedTenant>(TENANTS, { method: 'POST', body }),
   update: (
     slug: string,

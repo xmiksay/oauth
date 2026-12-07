@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { Application, Group, IdentityProviderDetail, Me, Passkey } from '@/api/types'
+import type { Application, Group, IdentityProviderDetail, Me, Passkey, Tenant } from '@/api/types'
 
 export interface Call {
   url: string
@@ -70,6 +70,28 @@ export class FakeManager {
 
   async getUser() {
     return this.stored
+  }
+}
+
+/** A regular tenant on its subdomain (`Tenant` of the tenants / settings API). */
+export function fakeTenant(over: Partial<Tenant> = {}): Tenant {
+  return {
+    id: 't1',
+    slug: 'contoso',
+    placement: 'subdomain',
+    origin: 'https://contoso.id.example.com',
+    base_url: 'https://contoso.id.example.com',
+    host: null,
+    display_name: 'Contoso',
+    is_system: false,
+    disabled: false,
+    audit_retention_days: 90,
+    mfa_policy: 'optional',
+    logout_revokes_refresh_tokens: true,
+    allow_non_expiring_secrets: false,
+    created_at: '',
+    updated_at: '',
+    ...over,
   }
 }
 

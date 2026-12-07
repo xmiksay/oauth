@@ -5,8 +5,12 @@ import type { Tenant } from '@/api/types'
 import { useAction } from '@/composables/useAction'
 import ModalDialog from '@/components/ModalDialog.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
+import { PLACEMENT_LABELS } from './placement'
 
-/** A system Global Admin renames a tenant or changes its audit retention. */
+/**
+ * A system Global Admin renames a tenant or changes its audit retention. Placement, host and
+ * base URL are fixed at creation, so they are only shown.
+ */
 const props = defineProps<{ tenant: Tenant | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 
@@ -44,6 +48,31 @@ async function save() {
       class="space-y-4"
       @submit.prevent="save"
     >
+      <dl
+        v-if="tenant"
+        class="text-sm"
+      >
+        <dt class="label">
+          Placement
+        </dt>
+        <dd data-testid="et-placement">
+          {{ PLACEMENT_LABELS[tenant.placement] }}<span
+            v-if="tenant.host"
+            class="mono"
+          > · {{ tenant.host }}</span>
+        </dd>
+        <dt class="label mt-2">
+          Issuer and base URL
+        </dt>
+        <dd class="mono">
+          <a
+            :href="tenant.base_url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-link"
+          >{{ tenant.base_url }}</a>
+        </dd>
+      </dl>
       <div>
         <label
           class="label"

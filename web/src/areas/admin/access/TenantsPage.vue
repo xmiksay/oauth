@@ -1,44 +1,27 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { tenants } from '@/api/access'
+import { storeToRefs } from 'pinia'
+import { tenants, type CreatedTenant } from '@/api/access'
 import type { Tenant } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
-import { useAction } from '@/composables/useAction'
+import { useAuthStore } from '@/stores/auth'
 import { formatDate } from '@/lib/format'
 import PageHeader from '@/components/PageHeader.vue'
 import ListShell from '@/components/ListShell.vue'
-import ModalDialog from '@/components/ModalDialog.vue'
-import ErrorAlert from '@/components/ErrorAlert.vue'
 import ConfirmButton from '@/components/ConfirmButton.vue'
 import SecretOnceDialog from '@/components/SecretOnceDialog.vue'
-import { tenantOrigin } from '@/stores/tenant'
+import CreateTenantDialog from './CreateTenantDialog.vue'
 import EditTenantDialog from './EditTenantDialog.vue'
+import { PLACEMENT_LABELS } from './placement'
 
+const { isSystemAdmin } = storeToRefs(useAuthStore())
 const list = usePagedList<Tenant>(tenants.list)
 const creating = ref(false)
-const form = ref({ slug: '', display_name: '', admin_email: '', admin_display_name: '' })
 const oneTime = ref<string[] | null>(null)
 const createdFor = ref('')
 const editing = ref<Tenant | null>(null)
-const { busy, error, run } = useAction()
 
-function openCreate() {
-  form.value = { slug: '', display_name: '', admin_email: '', admin_display_name: '' }
-  error.value = null
-  creating.value = true
-}
-
-async function create() {
-  const f = form.value
-  const res = await run(() =>
-    tenants.create({
-      slug: f.slug.trim(),
-      display_name: f.display_name.trim(),
-      admin_email: f.admin_email.trim(),
-      ...(f.admin_display_name.trim() ? { admin_display_name: f.admin_display_name.trim() } : {}),
-    }),
-  )
-  if (!res) return
+async function created(res: CreatedTenant) {
   creating.value = false
   createdFor.value = `${res.admin.email} — sign in at ${res.tenant.base_url}/admin`
   oneTime.value = [res.one_time_password]
@@ -58,9 +41,10 @@ function setDisabled(t: Tenant) {
     >
       <template #actions>
         <button
+          v-if="isSystemAdmin"
           type="button"
           class="btn btn-primary"
-          @click="openCreate"
+          @click="creating = true"
         >
           New tenant
         </button>
@@ -79,6 +63,12 @@ function setDisabled(t: Tenant) {
             </th>
             <th scope="col">
               Slug
+            </th>
+            <th
+              scope="col"
+              class="hidden sm:table-cell"
+            >
+              Placement
             </th>
             <th scope="col">
               Status
@@ -109,7 +99,21 @@ function setDisabled(t: Tenant) {
             <td class="mono">
               {{ t.slug }}
               <div class="hint">
-                {{ t.base_url }}
+                <a
+                  :href="t.base_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn-link"
+                >{{ t.base_url }}</a>
+              </div>
+            </td>
+            <td class="hidden sm:table-cell">
+              {{ PLACEMENT_LABELS[t.placement] }}
+              <div
+                v-if="t.host"
+                class="hint mono"
+              >
+                {{ t.host }}
               </div>
             </td>
             <td>{{ t.disabled ? 'Disabled' : 'Active' }}</td>
@@ -149,91 +153,11 @@ function setDisabled(t: Tenant) {
         </tbody>
       </table>
     </ListShell>
-    <ModalDialog
+    <CreateTenantDialog
       :open="creating"
-      title="New tenant"
       @close="creating = false"
-    >
-      <form
-        id="create-tenant"
-        class="space-y-4"
-        @submit.prevent="create"
-      >
-        <div>
-          <label
-            class="label"
-            for="nt-slug"
-          >Slug</label>
-          <input
-            id="nt-slug"
-            v-model="form.slug"
-            class="input font-mono"
-            pattern="[a-z0-9][a-z0-9\-]{0,61}[a-z0-9]"
-            required
-          >
-          <!-- Swapping host labels is right here only: this form creates every tenant on its
-               subdomain (realm tenants come from the API or bootstrap). -->
-          <p class="hint">
-            2–63 lowercase letters, digits and dashes (not at the end); the tenant's host is
-            <span class="font-mono">{{ tenantOrigin(form.slug || 'slug') }}</span>.
-          </p>
-        </div>
-        <div>
-          <label
-            class="label"
-            for="nt-name"
-          >Display name</label>
-          <input
-            id="nt-name"
-            v-model="form.display_name"
-            class="input"
-            required
-          >
-        </div>
-        <div>
-          <label
-            class="label"
-            for="nt-email"
-          >First administrator's email</label>
-          <input
-            id="nt-email"
-            v-model="form.admin_email"
-            class="input"
-            type="email"
-            required
-          >
-        </div>
-        <div>
-          <label
-            class="label"
-            for="nt-admin-name"
-          >Administrator's display name (optional)</label>
-          <input
-            id="nt-admin-name"
-            v-model="form.admin_display_name"
-            class="input"
-          >
-        </div>
-        <ErrorAlert :error="error" />
-      </form>
-      <template #actions>
-        <button
-          type="button"
-          class="btn"
-          @click="creating = false"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          form="create-tenant"
-          class="btn btn-primary"
-          :disabled="busy"
-        >
-          Create
-        </button>
-      </template>
-    </ModalDialog>
+      @created="created"
+    />
     <EditTenantDialog
       :tenant="editing"
       @close="editing = null"

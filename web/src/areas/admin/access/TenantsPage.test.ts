@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { Tenant } from '@/api/types'
-import { FakeManager, fakeMe, fakeUser, mockFetch } from '@/test/helpers'
+import { FakeManager, fakeMe, fakeTenant, fakeUser, mockFetch } from '@/test/helpers'
 
 vi.mock('@/auth/oidc', () => ({
   createUserManager: (a: string) => {
@@ -18,24 +17,7 @@ const { useAuthStore } = await import('@/stores/auth')
 const { useTenantStore } = await import('@/stores/tenant')
 
 const page = (items: unknown[]) => ({ body: { items, next_cursor: null } })
-const tenant = (over: Partial<Tenant>): Tenant => ({
-  id: 't1',
-  slug: 'contoso',
-  placement: 'subdomain',
-  origin: 'https://contoso.id.example.com',
-  base_url: 'https://contoso.id.example.com',
-  host: null,
-  display_name: 'Contoso',
-  is_system: false,
-  disabled: false,
-  audit_retention_days: 90,
-  mfa_policy: 'optional',
-  logout_revokes_refresh_tokens: true,
-  allow_non_expiring_secrets: false,
-  created_at: '',
-  updated_at: '',
-  ...over,
-})
+const tenant = fakeTenant
 
 let pinia: Pinia
 
@@ -128,5 +110,38 @@ describe('TenantsPage', () => {
     const dialog = w.findComponent({ name: 'SecretOnceDialog' })
     expect(dialog.props('values')).toEqual(['OTP'])
     expect(dialog.props('description')).toBe('ann@prod.test — sign in at https://id.example.com/realms/prod/admin')
+  })
+
+  it('lists each placement with its custom host and links the base URL', async () => {
+    mockFetch(
+      page([
+        tenant({}),
+        tenant({
+          id: 't5',
+          slug: 'fabrikam',
+          placement: 'custom_realm',
+          origin: 'https://login.fabrikam.com',
+          base_url: 'https://login.fabrikam.com/realms/fabrikam',
+          host: 'login.fabrikam.com',
+        }),
+      ]),
+    )
+    const w = await mountPage()
+    const rows = w.findAll('tbody tr')
+    expect(rows[0]?.text()).toContain('Subdomain')
+    expect(rows[1]?.text()).toContain('Realm on a custom domain')
+    expect(rows[1]?.text()).toContain('login.fabrikam.com')
+    const link = rows[1]?.find('a[href="https://login.fabrikam.com/realms/fabrikam"]')
+    expect(link?.exists()).toBe(true)
+  })
+
+  it('shows placement and base URL read-only when editing', async () => {
+    const apex = 'https://id.example.com'
+    mockFetch(page([tenant({ slug: 'prod', placement: 'apex', origin: apex, base_url: apex })]))
+    const w = await mountPage()
+    await w.findAll('button').find((b) => b.text() === 'Edit')?.trigger('click')
+    expect(w.find('[data-testid="et-placement"]').text()).toBe('Apex')
+    expect(w.find('form#edit-tenant a').attributes('href')).toBe(apex)
+    expect(w.find('form#edit-tenant select').exists()).toBe(false)
   })
 })

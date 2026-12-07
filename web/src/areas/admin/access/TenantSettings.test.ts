@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import type { DirectoryRole, Tenant } from '@/api/types'
-import { fakeMe } from '@/test/helpers'
+import type { DirectoryRole } from '@/api/types'
+import { fakeMe, fakeTenant } from '@/test/helpers'
 
 const settings = { get: vi.fn(), update: vi.fn() }
 vi.mock('@/api/access', () => ({ settings }))
@@ -10,23 +10,7 @@ vi.mock('@/api/access', () => ({ settings }))
 const { default: TenantSettings } = await import('./TenantSettings.vue')
 const { useAuthStore } = await import('@/stores/auth')
 
-const TENANT: Tenant = {
-  id: 't1',
-  slug: 'contoso',
-  display_name: 'Contoso',
-  placement: 'subdomain',
-  origin: 'https://acme.id.example.com',
-  base_url: 'https://acme.id.example.com',
-  host: null,
-  is_system: false,
-  disabled: false,
-  audit_retention_days: 90,
-  mfa_policy: 'optional',
-  logout_revokes_refresh_tokens: true,
-  allow_non_expiring_secrets: false,
-  created_at: '',
-  updated_at: '',
-}
+const TENANT = fakeTenant()
 
 async function mountPage(roles: DirectoryRole[]) {
   const pinia = createPinia()

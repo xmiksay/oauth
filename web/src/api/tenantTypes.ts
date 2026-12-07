@@ -2,6 +2,8 @@
 import type { MfaPolicy } from './types'
 
 export type TenantPlacement = 'subdomain' | 'apex' | 'apex_realm' | 'custom' | 'custom_realm'
+/** What `POST /api/v1/tenants` accepts: `apex` only comes from the one-time `APEX_TENANT` adoption. */
+export type CreatablePlacement = Exclude<TenantPlacement, 'apex'>
 
 export interface Tenant {
   id: string
