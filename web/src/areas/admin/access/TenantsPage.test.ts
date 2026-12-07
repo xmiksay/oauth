@@ -135,6 +135,24 @@ describe('TenantsPage', () => {
     expect(link?.exists()).toBe(true)
   })
 
+  it('offers enable / disable on neither the system nor the apex tenant', async () => {
+    const apex = 'https://id.example.com'
+    mockFetch(
+      page([
+        tenant({ id: 't0', slug: 'system', display_name: 'System', is_system: true }),
+        tenant({ id: 't2', slug: 'prod', placement: 'apex', origin: apex, base_url: apex }),
+        tenant({}),
+      ]),
+    )
+    const w = await mountPage()
+    const rows = w.findAll('tbody tr')
+    const toggles = (i: number) =>
+      rows[i]?.findAll('button').filter((b) => ['Enable', 'Disable'].includes(b.text())) ?? []
+    expect(toggles(0)).toHaveLength(0)
+    expect(toggles(1)).toHaveLength(0)
+    expect(toggles(2)).toHaveLength(1)
+  })
+
   it('shows placement and base URL read-only when editing', async () => {
     const apex = 'https://id.example.com'
     mockFetch(page([tenant({ slug: 'prod', placement: 'apex', origin: apex, base_url: apex })]))

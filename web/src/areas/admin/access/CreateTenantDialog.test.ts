@@ -89,6 +89,23 @@ describe('CreateTenantDialog', () => {
     })
   })
 
+  it('flags a host the server would refuse for its format, without rewriting it', async () => {
+    const w = mountDialog()
+    await w.find('#nt-placement').setValue('custom')
+    const input = w.find('#nt-host')
+    const mismatch = async (v: string) => {
+      await input.setValue(v)
+      return (input.element as HTMLInputElement).validity.patternMismatch
+    }
+    for (const good of ['login.contoso.com', ' login.contoso.com ', 'xn--bcher-kva.example', 'a-b.c0.test']) {
+      expect(await mismatch(good), good).toBe(false)
+    }
+    for (const bad of ['Login.Contoso.com', 'host:8443', 'contoso', 'login.contoso.com.', '-a.test', 'a_b.test']) {
+      expect(await mismatch(bad), bad).toBe(true)
+    }
+    expect((input.element as HTMLInputElement).value).toBe('a_b.test')
+  })
+
   it.each([
     [400, 'host must not be the apex or a name under it'],
     [409, 'a custom tenant already serves this host'],

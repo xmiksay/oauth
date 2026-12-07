@@ -114,6 +114,8 @@ async function create() {
           v-model="form.host"
           class="input font-mono"
           placeholder="login.contoso.com"
+          pattern="\s*[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?)+\s*"
+          maxlength="253"
           autocapitalize="off"
           spellcheck="false"
           required

@@ -135,8 +135,9 @@ function setDisabled(t: Tenant) {
               >
                 Edit
               </button>
+              <!-- The server refuses disabling the system or the APEX_TENANT tenant (403). -->
               <ConfirmButton
-                v-if="!t.is_system"
+                v-if="!t.is_system && t.placement !== 'apex'"
                 :label="t.disabled ? 'Enable' : 'Disable'"
                 :title="t.disabled ? 'Enable tenant?' : 'Disable tenant?'"
                 :message="

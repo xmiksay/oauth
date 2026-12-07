@@ -222,12 +222,14 @@ dev server proxies `/realms/…` whole to the backend, which serves realm pages 
   automation feature, not offered in the UI.
 - **Tenants** (admin `areas/admin/access/TenantsPage`, nav "Tenants": only for a Global Admin
   of the system tenant, `auth.isSystemAdmin`): list, create (`CreateTenantDialog`; first admin's one-time password via `SecretOnceDialog`),
-  edit, enable / disable. The list shows each tenant's placement (`placement.ts`
+  edit, enable / disable (not offered for the system tenant nor an `apex` one: the server
+  refuses both, 403). The list shows each tenant's placement (`placement.ts`
   `PLACEMENT_LABELS`, the custom host under it) and links its `base_url`. Create picks a
   placement — `subdomain` (default), `apex_realm`, `custom`, `custom_realm`; `apex` is never
   offered, it only comes from the `APEX_TENANT` adoption and shows read-only — with a host input
-  only for the custom ones (format hint; the server validates, its 400 / 409 render through
-  `ErrorAlert`) and a preview of the resulting issuer / base URL; it sends `placement` always and
+  only for the custom ones (format hint and a lower-case LDH `pattern`, never folded, so the
+  browser flags `Login.Contoso.com` or `host:8443` before a round trip; the server validates,
+  its 400 / 409 render through `ErrorAlert`) and a preview of the resulting issuer / base URL; it sends `placement` always and
   `host` only for a custom placement (a host typed before switching back is dropped). Placement,
   host and base URL are fixed at creation: the edit dialog (`EditTenantDialog`) only shows them. Every tenant but the system one links "Users" to
   `/admin/tenants/{slug}/users` (`TenantUsersPage`, also for disabled tenants), whose
