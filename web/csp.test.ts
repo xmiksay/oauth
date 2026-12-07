@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -20,21 +20,39 @@ function vueFiles(dir: string): string[] {
   })
 }
 
-function template(sfc: string): string {
-  const start = sfc.indexOf('<template>')
+// The root `<template>` starts a line and may carry attributes; nested ones are indented.
+// Returns null when there is none, so a file the regex misses fails instead of passing.
+function template(sfc: string): string | null {
+  const start = sfc.search(/^<template\b[^>]*>/m)
   const end = sfc.lastIndexOf('</template>')
-  return start < 0 || end < 0 ? '' : sfc.slice(start, end)
+  return start < 0 || end < start ? null : sfc.slice(start, end)
 }
+
+function expectNoInline(html: string) {
+  for (const tag of html.match(/<script\b[^>]*>/g) ?? []) {
+    expect(tag).toMatch(/\ssrc=/)
+  }
+  expect(html).not.toMatch(/<style\b/)
+  expect(html).not.toMatch(/\sstyle=/)
+  expect(html).not.toMatch(/\son[a-z]+=/)
+}
+
+// What the server serves is the build output: a Vite plugin or config change could inject
+// inline code the source doesn't have. `make web-build` reruns this file after building.
+const dist = join(root, 'dist', 'index.html')
 
 describe('strict CSP compatibility', () => {
   it('index.html has no inline script or style', () => {
-    const html = readFileSync(join(root, 'index.html'), 'utf8')
-    for (const tag of html.match(/<script\b[^>]*>/g) ?? []) {
-      expect(tag).toMatch(/\ssrc=/)
-    }
-    expect(html).not.toMatch(/<style\b/)
-    expect(html).not.toMatch(/\sstyle=/)
-    expect(html).not.toMatch(/\son[a-z]+=/)
+    expectNoInline(readFileSync(join(root, 'index.html'), 'utf8'))
+  })
+
+  it.skipIf(!existsSync(dist))('dist/index.html has no inline script or style', () => {
+    expectNoInline(readFileSync(dist, 'utf8'))
+  })
+
+  it('finds a root template however it is written', () => {
+    expect(template('<template lang="html">\n  <p style="x" />\n</template>\n')).toContain('style=')
+    expect(template('<script setup lang="ts"></script>\n')).toBeNull()
   })
 
   it.each(vueFiles(join(root, 'src')).map((f) => [f.slice(root.length)]))(
@@ -42,6 +60,7 @@ describe('strict CSP compatibility', () => {
     (file) => {
       const sfc = readFileSync(join(root, file), 'utf8')
       const tpl = template(sfc)
+      expect(tpl, 'no root <template>').not.toBeNull()
       expect(tpl).not.toMatch(/\s(?::|v-bind:)?style=/)
       expect(tpl).not.toMatch(/\sv-html=/)
     },

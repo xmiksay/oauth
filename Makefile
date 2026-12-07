@@ -96,8 +96,9 @@ test-integration-mysql: ## Rust integration tests on MySQL 8.4 (server at TEST_M
 web-test: ## Frontend unit tests (vitest)
 	$(NVM) $(NPM) run test
 
-web-build: ## Build the SPA into web/dist
+web-build: ## Build the SPA into web/dist, then check the built index.html against the CSP
 	$(NVM) $(NPM) run build
+	$(NVM) $(NPM) run test -- csp.test.ts
 
 docker: ## Build the container image ($(IMAGE)), stamped with the checkout's commit
 	docker build --build-arg GIT_SHA="$$(git rev-parse HEAD 2>/dev/null)" -t $(IMAGE) .

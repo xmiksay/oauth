@@ -307,7 +307,8 @@ So the SPA must keep to:
   script and stylesheets under `/assets/`). SFC `<style>` blocks are fine: Vite extracts them.
 - No `style="…"`, `:style` or `v-html` in templates — style with Tailwind classes (Vue stringifies
   static content into `innerHTML`, where an inline `style` is blocked). `csp.test.ts` checks
-  `index.html` and every `.vue` template.
+  `index.html`, every `.vue` template (a file without a root `<template>` fails) and, when it
+  exists, the built `dist/index.html` (`make web-build` reruns it after building).
 - No `eval` / `new Function`, no third-party origins for scripts, styles, fonts, images or
   `fetch` (`connect-src 'self'`; the OIDC authority is `location.origin`).
 - Native form submissions stay same-origin (`form-action 'self'`): forms use `@submit.prevent`

@@ -32,7 +32,7 @@ instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oaut
 | `make dev-db` | Postgres 17 + Mailpit (SMTP :1025, inbox http://localhost:8025) via docker compose (creds in `.env.example`) |
 | `make run` | `oauth serve`, loads `.env` |
 | `make web-dev` | Vite dev server on `*.localhost:5173` proxying to :8080 with `Host` kept (needs `PUBLIC_URL=http://localhost:5173`, the `.env.example` default); open `http://system.localhost:5173/admin` (`system` = `SYSTEM_TENANT_SLUG`) |
-| `make build` / `make web-build` | release binary + SPA / SPA only |
+| `make build` / `make web-build` | release binary + SPA / SPA only (then reruns `web/csp.test.ts` on the built `dist/index.html`) |
 | `make lint` | `lint-rust` (`cargo fmt --check`, clippy `-D warnings`) + `lint-web` (eslint, vue-tsc) |
 | `make fmt` | `cargo fmt` |
 | `make test` | `test-unit` + `test-integration` + `test-integration-sqlite` + `test-integration-mysql` + `web-test` |

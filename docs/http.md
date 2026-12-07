@@ -66,6 +66,6 @@ SPA forms submit through same-origin `fetch`, so `form-action 'self'` never meet
 cross-origin redirect; passkeys are `navigator.credentials` calls; `img-src data:` covers the
 empty favicon. Non-HTML responses (JSON, assets) get the same policy: it does nothing there
 unless a browser is tricked into rendering one as a document, where it still protects. The
-Vite dev server serves its own `index.html` without it (HMR needs inline script). Rules this
-puts on the SPA: [frontend.md](frontend.md#content-security-policy). It is also the main XSS
+Vite dev server serves its own `index.html` without it (in dev, Vite injects CSS as inline
+`<style>` elements). Rules this puts on the SPA: [frontend.md](frontend.md#content-security-policy). It is also the main XSS
 guard for tenants that will share one browser origin (realm paths, #143).
