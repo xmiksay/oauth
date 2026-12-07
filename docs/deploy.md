@@ -22,7 +22,8 @@ state, [provisioning.md](provisioning.md)) and `oauth telegram set-webhook`
 (with Telegram).
 
 **Hosts and TLS.** Tenant `t` lives at `t.<PUBLIC_URL host>` and the apex
-serves the system redirect (or the [apex tenant](#apex-tenant)) and the
+serves the system redirect (or the [apex tenant](#apex-tenant)), the
+[realm tenants](#realm-tenants) under `/realms/{slug}` and the
 Telegram webhook, so DNS and the ingress
 need both the apex and a one-label wildcard (`id.example.com`,
 `*.id.example.com`) routed to the app, and TLS needs a certificate covering
@@ -156,6 +157,38 @@ RP ID) stop working, and relying parties and upstream identity providers
 names the apex host as RP ID, which browsers would also accept on its
 subdomains; the server still verifies the RP ID hash and the exact origin
 per tenant, so it is only ever accepted by the apex tenant.
+
+<a id="realm-tenants"></a>**Realm tenants.** A tenant created with
+placement `apex_realm` (tenants API `placement`, `bootstrap
+--tenant-placement apex_realm`) lives at `{PUBLIC_URL}/realms/{slug}`
+(Keycloak-shaped issuer; clients find the endpoints by discovery): no DNS
+record, wildcard certificate or ingress rule of its own, only the apex — so
+a gateway in front must pass `/realms/…` on the apex host through
+unchanged. Any number of realm tenants and the apex tenant (or the system
+redirect) share the apex. The placement is fixed at creation.
+
+<a id="realm-tenants-isolation"></a>**Isolation trade-offs of realm
+tenants.** All realm tenants of a host share one browser origin. The server
+keeps them apart where it can — per-tenant cookie names
+(`__Host-oauth_sid_{slug}`, …), every lookup filtered by tenant, tokens
+bound to their issuer, the CSRF `Origin` check, the strict CSP on every
+response ([http.md](http.md#realm-tenants)) — but two things are shared by
+design and accepted:
+
+- **Passkey RP ID.** The RP ID is the host, so the passkeys of every realm
+  tenant on it (and of the apex tenant) belong to the same RP: the
+  device's passkey picker may list accounts of other realm tenants on that
+  host. Verification stays per tenant (a passkey registered in one realm is
+  unknown to the others), so this leaks account names to the device's
+  user, not access ([passkeys.md](passkeys.md)).
+- **`sessionStorage`.** The SPA keeps its tokens in `sessionStorage`, which
+  is per origin: an XSS on one realm tenant's page could read another realm
+  tenant's SPA tokens in the same tab. The CSP forbids inline and foreign
+  script, so this needs a bug that bypasses it.
+
+Tenants that need strong isolation from each other (separate cookie jar,
+storage and passkey RP) belong on their own host: the `subdomain` (or, from
+#147, custom-domain) placement.
 
 **Database.** `DATABASE_URL`'s scheme picks the backend: `postgres://`
 (PostgreSQL), `mysql://` (MySQL 8, below) or `sqlite://` (SQLite, below).

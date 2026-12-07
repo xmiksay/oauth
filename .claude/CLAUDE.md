@@ -21,7 +21,7 @@ instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oaut
 | `crates/server/` | bin `oauth` (`serve`, `bootstrap`, `apply`, `telegram`) + lib `oauth_server` (all modules; integration tests use it) |
 | `crates/entity/` | SeaORM entities (one file per table) + `enums.rs` |
 | `crates/migration/` | `sea-orm-migration` Migrator: a portable baseline + later migrations (sea-query builders only, no raw SQL; shared builders in `cols.rs`), append-only; `locks.rs` = the `locks` table `db::migrate` creates before migrating; 0.3.0 databases are converted once to the baseline by `docs/upgrade/0.4.0-postgres.sql` |
-| `web/` | Vite + Vue 3 + TS + Tailwind + Pinia SPA (`/` portal, `/login`, `/logout`, `/device`, `/myaccount`, `/admin` on each tenant host); conventions below |
+| `web/` | Vite + Vue 3 + TS + Tailwind + Pinia SPA (`/` portal, `/login`, `/logout`, `/device`, `/myaccount`, `/admin` at each tenant's base URL: its host, or `/realms/{slug}`; relative Vite base `./`); conventions below |
 | `docs/examples/k8s.yml` | Non-authoritative Kubernetes example (ConfigMap, Deployment, Service, PDB, Ingress for apex + `*.` wildcard); used by no real deployment; the real ones are chart `oauth` in the deploy repo `Sourcelab/deploy` (Argo CD). Requirements every deployment must meet: [docs/deploy.md](../docs/deploy.md#deployment-requirements) |
 | `.github/workflows/ci.yml` | `gate` (`make lint` + `make test` minus the SQLite and MySQL runs + `make web-build`), `sqlite` (`make test-integration-sqlite`) and `mysql` (`make test-integration-mysql`) in parallel, and `docker` (build only) on PR, push to `main` and `v*` tags; `publish` pushes to GHCR (`:main` + `:sha-<short>` + `:main-<YYYYMMDDHHmmss>` (commit time, UTC) from `main`, `:X.Y.Z` from `vX.Y.Z`, which must equal the workspace version, be on `main` and not be in GHCR yet; releases build without cache). CI never deploys: Argo CD (`Sourcelab/deploy`, chart `oauth`) rolls test.oauth.cz to the newest `main-*` and oauth.cz to the newest `X.Y.Z`. Actions pinned by SHA. Environments, release procedure: [docs/deploy.md](../docs/deploy.md) |
 
@@ -42,7 +42,7 @@ instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oaut
 | `make test-integration-mysql` | the same suite with `TEST_BACKEND=mysql`: a database per test on `TEST_MYSQL_URL` if set, else on a throwaway `mysql:8.4` container (RAM-backed, `--sql-mode` = `MYSQL_SQL_MODE`) the target starts and stops. Tests that can't apply to a backend start with `common::require_backend!(Postgres \| MySql, reason)` — the ONE skip mechanism, keep its uses minimal and backend-specific |
 | `make test-db-clean` | drop `oauth_it_*` databases and roles that killed test runs left on `TEST_DATABASE_URL` — only while no tests run (it drops live ones too) |
 | `make docker` | build image (`IMAGE=` to override tag), `GIT_SHA` build arg = the checkout's HEAD |
-| `make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read\|read-write] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]` | migrate, then create the system tenant (`SYSTEM_TENANT_SLUG`, or `TENANT`, named `TENANT_NAME` when created) + Global Admin (named `DISPLAY_NAME` when created) and / or a client-credentials app holding a management API role (idempotent; `RESET=1` issues a new one-time password, `ROTATE=1` a new client secret; either is printed once; `ADOPT=1` takes over an existing app that holds no provisioning role; `OUTPUT=json`: exactly one JSON object on stdout, logs on stderr, nothing on stdout on failure — [docs/provisioning.md](../docs/provisioning.md#--output-json)) |
+| `make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name] [TENANT_PLACEMENT=subdomain\|apex_realm]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read\|read-write] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]` | migrate, then create the system tenant (`SYSTEM_TENANT_SLUG`, or `TENANT`, named `TENANT_NAME` and placed `TENANT_PLACEMENT` (default `subdomain`; another than an existing tenant's → refused) when created) + Global Admin (named `DISPLAY_NAME` when created) and / or a client-credentials app holding a management API role (idempotent; `RESET=1` issues a new one-time password, `ROTATE=1` a new client secret; either is printed once; `ADOPT=1` takes over an existing app that holds no provisioning role; `OUTPUT=json`: exactly one JSON object on stdout, logs on stderr, nothing on stdout on failure — [docs/provisioning.md](../docs/provisioning.md#--output-json)) |
 | `make apply FILE=tenant.yaml [DRY_RUN=1]` | `oauth apply`: declarative tenant state in one transaction ([docs/provisioning.md](../docs/provisioning.md)); `DRY_RUN=1` prints the diff and rolls back |
 | `make telegram-webhook` | `oauth telegram set-webhook`: register `{PUBLIC_URL}/telegram/webhook` + secret with the bot (loads `.env`) |
 
@@ -178,8 +178,17 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
 - Tenancy follows the tenant's stored placement (`tenants.placement`, fixed at
   creation; `entity::enums::TenantPlacement`): a `subdomain` tenant `t` lives at
   `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex (its subdomain
-  → 404); `apex_realm` / `custom` / `custom_realm` are derived but not served yet
-  (#143). Scheme and port always follow `PUBLIC_URL` (an origin, no path).
+  → 404), an `apex_realm` tenant `t` only at `{PUBLIC_URL}/realms/t` (tenants API
+  `placement` / bootstrap `--tenant-placement` create `subdomain` or `apex_realm`,
+  `directory::CREATABLE_PLACEMENTS`); `custom` / `custom_realm` are derived but not
+  served yet (#143). Realm paths are stripped before routing
+  (`tenancy::realm::strip` wraps the whole router; a `RealmPath` extension
+  carries the slug to `resolve_host`), so a realm tenant runs exactly the host
+  routes: never register a route under `/realms/`, never read the realm from
+  the path; the `Tenant` extractor carries `base_url()` / `base_path()`. A host
+  serves its root tenant and its realm tenants side by side; unknown /
+  disabled realms and `/realms/…` on a tenant host → 404; the probes and the
+  webhook are never served under a realm. Scheme and port always follow `PUBLIC_URL` (an origin, no path).
   Derive everything from the tenant row, never from `public_url` + slug:
   `Config::tenant_base_url` (= `issuer`; origin + `/realms/{slug}` for realm
   placements) for the issuer and every URL handed out (SPA pages, email links,
@@ -188,8 +197,11 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   (`config::address` is the one derivation; `system_tenant_base_url` for the
   always-`subdomain` system tenant). `apex_slot` / `custom_slot` are set
   wherever `placement` is written (`TenantPlacement::apex_slot` /
-  `custom_slot`). The SPA learns its tenant from the `oauth-tenant` `<meta>`
-  `spa` writes into `index.html`, other tenants' origins from the Tenant `origin`. `tenancy::resolve_host` gates every route but `/healthz` / `/readyz`
+  `custom_slot`). The SPA learns its tenant and base URL from the
+  `oauth-tenant` / `oauth-tenant-base` `<meta>`s `spa` writes into `index.html`
+  (`web/src/lib/base.ts`: router base, OIDC authority, every `request` path),
+  other tenants' addresses from the Tenant `base_url` (`origin` = the browser
+  origin, shared by realm tenants). `tenancy::resolve_host` gates every route but `/healthz` / `/readyz`
   (authority = absolute-form / `:authority` first, then `Host`, RFC 9112 §3.2.2;
   several `Host` headers → 400; default port normalised; unknown / disabled /
   other-port / nested hosts, tenants with a now-invalid slug and regular
@@ -412,8 +424,14 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   `AppState::new` keeps in agreement.
 - Cookies are host-only and `__Host-` prefixed (`__Host-oauth_sid`,
   `__Host-oauth_tx`, `__Host-oauth_dev`, `Path=/`) — never add a `Domain` (it would share them
-  across tenant hosts) or a narrower `Path`. The login API / logout POST
-  CSRF check wants `Origin` = the tenant's origin.
+  across tenant hosts) or a narrower `Path`. Realm tenants share their host's
+  jar, so `authn::cookie::name` appends `_{slug}` for them
+  (`__Host-oauth_sid_{slug}`, …); always build / read cookies through
+  `authn::cookie` with the tenant. The login API / logout POST
+  CSRF check wants `Origin` = the tenant's origin (a realm tenant's = its
+  host's). Realm tenants share the passkey RP ID and `sessionStorage` of their
+  host (accepted, [docs/deploy.md](../docs/deploy.md#realm-tenants-isolation));
+  host placement is the strong-isolation option.
 - CORS (`cors`, [cors.md](../docs/cors.md)) only on discovery,
   JWKS, token, revoke and userinfo — never on the login / management APIs.
   An app's allowed origins = `web_origins` ∪ (public clients) its redirect
@@ -443,7 +461,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   must not lock an IdP later, and re-locking one goes through
   `idps::relock` (refuses an IdP `lock_all` didn't lock).
 - Never log request query strings (they carry codes / hints / tx ids);
-  `app::request_span` logs the route template.
+  `app::request_span` logs the route template (for realm requests the
+  stripped one).
 - Each file ≤ 400 lines. Backend changes ship with unit tests (`#[cfg(test)]`)
   and integration tests (`crates/server/tests/it/`: ONE test binary, each file a module listed in `main.rs`; in-process router + a per-test database, `common::start_db` on `TEST_BACKEND`; `common::start_sqlite` / `Fixture::sqlite` for SQLite-specific tests). Test fixtures use builders / entities too (`common::rows` for expiring / backdating rows: bound values, never `now()`), so every test runs on both backends; raw SQL only where a test must bypass the application (schema constraints, fault injection — written for both backends) or inspects Postgres catalogs.
 - Branches `feat/m1a-*` / `feat/m1b-*` / `feat/m2-*` per roadmap step, ff-only onto `main`; `make lint` and
@@ -463,9 +482,13 @@ fixtures like `fakeApp` / `fakeMe`: add a field there, not per test).
 - All HTTP goes through `api/client.ts` (`request`, `ApiError`, `errorMessage`);
   management calls through `api/management.ts` (`authed` adds the bearer token
   from the auth store and re-authenticates on 401; `t.get/post/patch/del` take
-  paths relative to `/api/v1/` of the page's host (`apiPath`), ``p`…` `` escapes path segments).
-  The tenant is the first hostname label (`stores/tenant`), never a route param;
-  the OIDC authority is `location.origin`. One module per resource
+  paths relative to `/api/v1/` of the page's tenant (`apiPath`), ``p`…` `` escapes path segments).
+  `request` puts every absolute path under the tenant's base path (`lib/base`
+  `underBase`: `/realms/{slug}` for a realm tenant), so callers never add it.
+  The tenant comes from the `oauth-tenant` meta (`stores/tenant`; dev server:
+  the first hostname label), never a route param; the OIDC authority is the
+  tenant's base URL (`lib/base` `tenantBaseUrl`, meta `oauth-tenant-base`, else
+  `location.origin`). One module per resource
   group; response shapes in `api/types.ts`, matching `docs/api/management.md`.
 - Auth state only in `stores/auth` (one `UserManager` per area, tokens in
   `sessionStorage`, never `localStorage`; one manager per area for the page's

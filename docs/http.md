@@ -4,8 +4,11 @@ A tenant's address follows its stored placement (`tenants.placement`, fixed at c
 `subdomain` tenant `{t}` lives only at `{t}.{PUBLIC_URL host}[:port]`, its issuer is that
 origin; the optional `apex` tenant (adopted once from `APEX_TENANT`) lives only on the apex
 instead (`PUBLIC_URL` is its origin and issuer; its subdomain → 404;
-[deploy.md](deploy.md#apex-tenant)). (`apex_realm`, `custom` and `custom_realm` are derived
-but not served yet.) `Config::tenant_base_url` (issuer, every URL handed out) /
+[deploy.md](deploy.md#apex-tenant)); an `apex_realm` tenant `{t}` lives only under
+`{PUBLIC_URL}/realms/{t}` (issuer `{PUBLIC_URL}/realms/{t}`, discovery at
+`{issuer}/.well-known/openid-configuration`, every route below under that prefix; see
+[Realm tenants](#realm-tenants)). (`custom` and `custom_realm` are derived but not served
+yet.) `Config::tenant_base_url` (issuer, every URL handed out) /
 `tenant_origin` (CSRF / CORS / WebAuthn origin) / `tenant_rp_id` take the tenant and are the
 only places that map it to its address, so issuer, redirect URIs, CSRF / CORS origin, RP ID,
 links and federation callback all follow it.
@@ -20,7 +23,7 @@ refuses to run with any — rename or disable them). Without an `apex` tenant th
 only `GET /` → 302 `{scheme}://{SYSTEM_TENANT_SLUG}.{host}/admin` and the Telegram webhook (404 on tenant
 hosts); with one, the webhook and that tenant's routes (404 while it is disabled). Either way the
 apex looks up its tenant in the database on every request but the webhook (database down → 500, also
-for the redirect). Other paths below are per tenant host.
+for the redirect). Other paths below are per tenant base URL (host, or host + `/realms/{slug}`).
 
 Trust model: issuer, redirect URLs and the CSRF origin all derive from `PUBLIC_URL` plus
 the tenant's slug in the DB, never from request text, so a client choosing its `Host`
@@ -48,11 +51,35 @@ proxy sits in front; the server ignores the forwarded host either way).
 | `POST /api/authn/password-reset`, `POST /api/authn/email/{verify,reset,invite,invite/passkey/options,invite/passkey}` — email links (the token is the credential), same contract | app | `authn::{reset,email}` |
 | `POST /api/authn/device` — a device's user code entered on `/device` → login transaction, same contract | app | `authn::device_code` |
 | `/api/v1/{settings,users,groups,directory-roles,applications,identity-providers,role-assignments,consents,audit-events}[/…]`, `/api/v1/me[/…]`, and on the system host only `/api/v1/tenants[/{slug}[/users[/…]]]` (system Global Admins) — management REST API, bearer tokens for the host tenant's `management-api`; contract in [api/management.md](api/management.md) (+ [applications](api/applications.md), [identity providers](api/identity_providers.md)) | app | `api` |
-| `/` (the portal; apex `/` redirects without an `apex` tenant, above; with one the apex serves that tenant's SPA), `/index.html` and `/{login,logout,device,myaccount,admin}[/…]` → `index.html` with `<meta name="oauth-build" content="{version}+{commit}">` and `<meta name="oauth-tenant" content="{slug}">` (`Cache-Control: no-cache`) (incl. the public link pages `/login/reset`, `/login/invite`, `/myaccount/verify-email`) | app | `spa` |
+| `/` (the portal; apex `/` redirects without an `apex` tenant, above; with one the apex serves that tenant's SPA), `/index.html` and `/{login,logout,device,myaccount,admin}[/…]` → `index.html` with `<meta name="oauth-build" content="{version}+{commit}">`, `<meta name="oauth-tenant" content="{slug}">` and `<meta name="oauth-tenant-base" content="{base URL}">`, its `./assets/` URLs rewritten to `{base path}/assets/` (`Cache-Control: no-cache`) (incl. the public link pages `/login/reset`, `/login/invite`, `/myaccount/verify-email`) | app | `spa` |
 | any other path → static file from `WEB_DIST_DIR`, else 404 | app | `spa` |
 | `GET /metrics` — Prometheus text format | metrics | `metrics` |
 
 A missing SPA build only logs a warning; SPA routes then return 404.
+
+## Realm tenants
+
+`tenancy::realm::strip` wraps the whole router: a path `/realms/{slug}` or
+`/realms/{slug}/…` loses that prefix before routing (`/realms/{slug}` → `/`; query and
+absolute-form authority kept) and leaves the slug as a `RealmPath` extension, so a realm
+tenant runs exactly the routes, handlers and path extractors of a host tenant, and metric
+labels / log spans carry the same route templates (never the slug). `resolve_host` then
+serves it by the realm tenant of that slug placed on the request's host (`apex_realm` on the
+apex; a tenant host's `/realms/…` is 404) — unknown, malformed or disabled realm → 404,
+like an unknown host. A host serves its root tenant (the `apex` tenant, or the apex
+redirect) and its realm tenants side by side: the fixed `/realms/` prefix never collides
+with a root route, so slugs need no extra reservation. The probes answer `/healthz` /
+`/readyz` only outside realms, the Telegram webhook only at the apex root (both 404 under
+`/realms/{slug}`). `/realms`, `/realms/` and `/realms//…` are no realm path: the root
+tenant's routes see them (404).
+
+Realm tenants share their host's browser origin. What separates them: per-tenant cookie
+names (`__Host-oauth_sid_{slug}`, `__Host-oauth_tx_{slug}`, `__Host-oauth_dev_{slug}`; host
+tenants keep the plain names — [authn.md](authn.md#sessions--csrf)), every session /
+transaction / token lookup filtered by the tenant, issuer-checked tokens, and the strict CSP
+below. What they share, accepted and documented
+([deploy.md](deploy.md#realm-tenants-isolation)): the passkey RP ID and the origin's
+`sessionStorage`. The CSRF check stays `Origin` = the tenant's origin (= the host's).
 
 ## Security headers
 
@@ -73,4 +100,4 @@ empty favicon. Non-HTML responses (JSON, assets) get the same policy: it does no
 unless a browser is tricked into rendering one as a document, where it still protects. The
 Vite dev server serves its own `index.html` without it (in dev, Vite injects CSS as inline
 `<style>` elements). Rules this puts on the SPA: [frontend.md](frontend.md#content-security-policy). It is also the main XSS
-guard for tenants that will share one browser origin (realm paths, #143).
+guard for realm tenants, which share one browser origin ([Realm tenants](#realm-tenants)).

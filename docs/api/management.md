@@ -2,8 +2,9 @@
 
 Graph-like REST API for the admin and My Account SPAs (step 5) and for
 service apps. JSON in, JSON out. Implemented in `crates/server/src/api/`,
-authorization rules in `crates/server/src/authz.rs`. It is served on each
-tenant's own host `{origin}` = `{scheme}://{t}.{PUBLIC_URL host}[:port]`:
+authorization rules in `crates/server/src/authz.rs`. It is served at each
+tenant's own base URL `{origin}` = `{scheme}://{t}.{PUBLIC_URL host}[:port]`
+(a realm tenant's: `{PUBLIC_URL}/realms/{t}`):
 `{origin}/api/v1/…` is tenant `{t}`'s directory (no tenant in the path).
 
 ## Authentication
@@ -125,7 +126,10 @@ Additional rules:
 
 ```jsonc
 // Tenant
-{ "id", "slug", "origin": "https://{slug}.{PUBLIC_URL host}", // its base URL: the apex origin for the apex tenant
+{ "id", "slug",
+  "placement": "subdomain|apex|apex_realm|custom|custom_realm", // fixed at creation
+  "origin": "https://{slug}.{PUBLIC_URL host}",   // browser origin of its host (apex / realm tenants: the apex's)
+  "base_url": "https://{slug}.{PUBLIC_URL host}", // = issuer; realm tenants: "{origin}/realms/{slug}"
   "display_name", "is_system": false, "disabled": false,
   "audit_retention_days": 90, "mfa_policy": "optional|required",
   "logout_revokes_refresh_tokens": true, "allow_non_expiring_secrets": false,
@@ -207,7 +211,7 @@ have `actor_type: apply` (no `actor_id`); those of `oauth bootstrap`,
 | Method & path | Body | Response |
 |---|---|---|
 | `GET /api/v1/tenants` *paged* `?search=` (slug, name) | – | `Tenant`s |
-| `POST /api/v1/tenants` | `{ slug, display_name, admin_email, admin_display_name? }` | 201 `{ tenant, admin: { id, email }, one_time_password }` |
+| `POST /api/v1/tenants` | `{ slug, display_name, admin_email, admin_display_name?, placement? (subdomain\|apex_realm, default subdomain) }` | 201 `{ tenant, admin: { id, email }, one_time_password }` |
 | `GET /api/v1/tenants/{slug}` | – | `Tenant` (also disabled ones) |
 | `PATCH /api/v1/tenants/{slug}` | `{ display_name?, disabled?, audit_retention_days? (30–3650), mfa_policy? (optional\|required), logout_revokes_refresh_tokens?, allow_non_expiring_secrets? }` | `Tenant` |
 | `GET /api/v1/tenants/{slug}/users` *paged* `?search=` (email, name) | – | that tenant's `User`s |
@@ -221,11 +225,17 @@ must be changed at first sign-in) in one transaction; slug rules as in
 like punycode `xn--`; reserved service names like `www`, `mail`, `api`, `system`,
 the configured `SYSTEM_TENANT_SLUG` and every slug the system tenant was
 renamed away from ([../deploy.md](../deploy.md#system-tenant-slug)) → 400; taken → 409).
-The new tenant lives at `{scheme}://{slug}.{PUBLIC_URL host}[:port]`. Disabling makes the
+The new tenant lives at `{scheme}://{slug}.{PUBLIC_URL host}[:port]`, or with `placement:
+"apex_realm"` at `{PUBLIC_URL}/realms/{slug}` ([../deploy.md](../deploy.md#realm-tenants));
+any other placement → 400 (`apex` only comes from the one-time `APEX_TENANT` adoption, custom
+hosts aren't served yet). The placement is fixed: PATCH has no such field (unknown fields →
+400). Disabling makes the
 tenant 404 everywhere (sign-in, tokens, API); the system tenant and the
 apex tenant ([../deploy.md](../deploy.md#apex-tenant)) can't be disabled
-(403). `origin` is the tenant's base URL and issuer (`Config::tenant_base_url`), which for the
-apex tenant is the apex (`PUBLIC_URL`); clients link to tenants by it. A disabled tenant whose slug fails today's rules (created
+(403). `base_url` is the tenant's base URL and issuer (`Config::tenant_base_url`): the apex
+(`PUBLIC_URL`) for the apex tenant, `{PUBLIC_URL}/realms/{slug}` for a realm tenant; clients
+link to tenants by it. `origin` is the browser origin of its host (`Config::tenant_origin`,
+its CSRF / CORS / WebAuthn origin), which realm tenants share with the apex. A disabled tenant whose slug fails today's rules (created
 before they existed, e.g. `www`) or is a slug the system tenant was renamed away from can't be
 re-enabled (`disabled: false` → 400): the server refuses to start with such a tenant enabled.
 

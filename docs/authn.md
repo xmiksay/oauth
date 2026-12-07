@@ -91,7 +91,11 @@ refresh grants of existing families are not affected by a later change.
 
 Session cookie `__Host-oauth_sid` (`oauth_sid` with `COOKIE_SECURE=false`),
 host-only so each tenant host has its own; session lookup is also filtered
-by the host's tenant. `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax` (sent on
+by the request's tenant. Realm tenants (`/realms/{slug}`, sharing their
+host's jar) name every cookie with their slug: `__Host-oauth_sid_{slug}`,
+`__Host-oauth_tx_{slug}`, `__Host-oauth_dev_{slug}` (`authn::cookie::name`),
+still `Path=/` and without `Domain`, so a sign-in to one realm never
+replaces another's (or the host's root tenant's) cookie. `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax` (sent on
 the RP's top-level GET to `/authorize`, not on cross-site POSTs); `__Host-`
 stops sibling tenant hosts from planting cookies. `/authorize` also sets
 `__Host-oauth_tx` (per host, refreshed per request, never cleared so

@@ -16,12 +16,26 @@ that tenant on the apex) or, without one, redirects to `<system slug>.<host>/adm
 default `system` (`tenant-defines.ts` also refuses a malformed slug or an `APEX_TENANT` equal to
 it). Only the dev server reads the `.env`: `vite build` and vitest always get `system` / no apex
 tenant, so tests are hermetic and a local `.env` can't break a build. Another tenant's origin comes
-from the tenant object's `origin` (management API), never from swapping host labels — except the
+from the tenant object's `base_url` (management API), never from swapping host labels — except the
 create-tenant form's preview of a not-yet-created tenant, which is always created on its subdomain
 (`stores/tenant` `tenantOrigin`). Whether the page's tenant IS the system tenant comes from
 `me.tenant_is_system` (`auth.isSystemAdmin` = that + GlobalAdmin), never from the host label; dev
 runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
 (`PUBLIC_URL=http://localhost:5173`).
+
+**Base URL (realm tenants).** A realm tenant (`{apex}/realms/{slug}`) shares its host, so the SPA
+runs under a path: the server also writes `<meta name="oauth-tenant-base" content="{base URL}">`
+(= the issuer) and `lib/base` reads it (`tenantBaseUrl`, ignored unless on the page's own origin;
+no meta → `location.origin`). From it: the OIDC authority and the built-in clients' redirect /
+post-logout URIs (`auth/oidc`), the router history base (`createWebHistory(tenantBasePath() + '/')`),
+every `request` path (`api/client` prefixes absolute paths with `underBase`, so `apiPath` and the
+login API client stay base-relative), the sign-out fallback (`AppHeader`) and the re-auth
+`returnTo` (`routePath` strips the base again). Assets: `vite.config.ts` builds with the relative
+base `./`, the server rewrites `index.html`'s `./assets/` URLs to `{base path}/assets/` and chunks /
+CSS resolve relative to the entry module, so one build serves `/` and `/realms/{slug}/`. The Vite
+dev server proxies `/realms/…` whole to the backend, which serves realm pages from `web/dist`
+(`make web-build` first; no hot reload there). Other tenants' addresses come from the Tenant
+`base_url` (Tenants page), not `origin` (the browser origin, shared by realm tenants).
 
 - **Portal** (`areas/portal`, route `portal` at `/`, title "Dashboard · {tenant}"): signed in
   through the **my-account** client (`meta.area: 'myaccount'`, so no extra OIDC app; the
@@ -272,7 +286,7 @@ runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
 - **Admin / My Account**: the tenant's built-in public clients `admin-portal`
   / `my-account` (code + PKCE via `oidc-client-ts`, scope
   `openid offline_access api://management-api/Directory.AccessAsUser`, authority
-  = `location.origin`). One `UserManager` per area (`stores/auth`); tokens and PKCE state live
+  = the tenant's base URL, `lib/base` `tenantBaseUrl`). One `UserManager` per area (`stores/auth`); tokens and PKCE state live
   in `sessionStorage` only. Tokens are renewed on demand with the refresh
   token, ~30 s before expiry, as ONE shared request per manager (no
   `automaticSilentRenew` timer): refresh tokens rotate and a reused one makes
@@ -287,7 +301,7 @@ runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
   `code` / `description` / `retryAfter`, `errorMessage`), `management.ts`
   (bearer injection, `/api/v1` paths via `apiPath`), one typed module per resource group
   (`directory`, `applications`, `access`, `identityProviders`, `me`, `authn`), shapes in
-  `types.ts` (application shapes in `appTypes.ts`, WebAuthn wire shapes in `webauthnTypes.ts`, both re-exported by it). Leaving the SPA (an app's redirect URI, an identity provider) goes through
+  `types.ts` (application shapes in `appTypes.ts`, tenant shapes in `tenantTypes.ts`, WebAuthn wire shapes in `webauthnTypes.ts`, all re-exported by it). Leaving the SPA (an app's redirect URI, an identity provider) goes through
   `lib/navigate` (`navigateTo`, `isWebUrl`: never follow a non-http(s) URL a server sends).
   Lists page with `usePagedList` (cursor stack over `next_cursor`, debounced
   search; Next / Previous while a search change waits reload page 1 with it instead).

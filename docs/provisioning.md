@@ -12,11 +12,11 @@ let a Kubernetes Job or CI pipeline set up a tenant without a manual UI step:
 ## `oauth bootstrap`
 
 ```sh
-oauth bootstrap [--tenant <slug> [--tenant-name <name>]]
+oauth bootstrap [--tenant <slug> [--tenant-name <name>] [--tenant-placement subdomain|apex_realm]]
                 [--admin-email <email> [--display-name <name>] [--reset-password]]
                 [--provisioning-app <client_id> [--provisioning-role read|read-write] [--rotate-secret] [--adopt-app]]
                 [--output text|json]
-# make bootstrap [TENANT=… [TENANT_NAME=…]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
+# make bootstrap [TENANT=… [TENANT_NAME=…] [TENANT_PLACEMENT=…]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
 ```
 
 Idempotent, migrates first, runs in one transaction holding the `bootstrap`
@@ -26,7 +26,12 @@ named lock (a `locks` row). At least one of `--admin-email` / `--provisioning-ap
   `system`; created when missing, its stored slug reconciled like `serve` does).
   `--tenant <slug>` works on that regular tenant instead, creating it (slug
   rules of `POST /api/v1/tenants`, signing keys, built-in apps) when missing;
-  the system tenant is not created on the way.
+  the system tenant is not created on the way. `--tenant-placement` places a
+  tenant it creates: `subdomain` (default, `{slug}.{PUBLIC_URL host}`) or
+  `apex_realm` (`{PUBLIC_URL}/realms/{slug}`,
+  [deploy.md](deploy.md#realm-tenants)); anything else is refused by the
+  argument parser. For an existing tenant a different placement fails the run
+  (placements are fixed); the same one, or none, is fine.
 - `--admin-email`: as before — the user is created with a one-time password
   (printed once) and made a Global Admin.
 - `--provisioning-app <client_id>`: a confidential app (display name
@@ -439,6 +444,6 @@ first with another value.
   `client_id` or `discovery_url` unlinks every identity and must drop the
   running servers' discovery caches; apply refuses it — do it through the
   management API or admin UI.
-- **No tenant creation or tenant settings** (`oauth bootstrap --tenant` and
-  `PATCH /api/v1/settings`), no IdP group mappings, no emails (users created
+- **No tenant creation, placement or tenant settings** (`oauth bootstrap
+  --tenant [--tenant-placement]` and `PATCH /api/v1/settings`), no IdP group mappings, no emails (users created
   by apply get no verification or invitation mail).
