@@ -468,7 +468,7 @@ no deployment environment: CI only reads code and writes packages.
 
 ## Upgrade notes
 
-### Stored tenant placement (migration `m20261207_000003_tenant_placement`)
+### Upgrading to 0.5.0 (stored tenant placement, migration `m20261207_000003_tenant_placement`)
 
 The migration adds `tenants.placement` (every existing tenant becomes
 `subdomain`), `tenants.host` and the slot columns `apex_slot` /
