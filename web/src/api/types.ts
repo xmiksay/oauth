@@ -31,11 +31,7 @@ export type AppMfaPolicy = 'inherit' | 'required'
 export interface Tenant {
   id: string
   slug: string
-  /**
-   * Its base URL (= OIDC issuer; `Config::tenant_base_url`): `https://{slug}.{apex}`, or the apex for
-   * the tenant placed there; realm placements (not served yet) add `/realms/{slug}`, so it is not
-   * always a bare origin.
-   */
+  /** Its base URL = OIDC issuer (`Config::tenant_base_url`); realm placements add `/realms/{slug}`. */
   origin: string
   display_name: string
   is_system: boolean
