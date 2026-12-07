@@ -12,11 +12,11 @@ let a Kubernetes Job or CI pipeline set up a tenant without a manual UI step:
 ## `oauth bootstrap`
 
 ```sh
-oauth bootstrap [--tenant <slug> [--tenant-name <name>] [--tenant-placement subdomain|apex_realm]]
+oauth bootstrap [--tenant <slug> [--tenant-name <name>] [--tenant-placement subdomain|apex_realm|custom|custom_realm [--tenant-host <host>]]]
                 [--admin-email <email> [--display-name <name>] [--reset-password]]
                 [--provisioning-app <client_id> [--provisioning-role read|read-write] [--rotate-secret] [--adopt-app]]
                 [--output text|json]
-# make bootstrap [TENANT=… [TENANT_NAME=…] [TENANT_PLACEMENT=…]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
+# make bootstrap [TENANT=… [TENANT_NAME=…] [TENANT_PLACEMENT=… [TENANT_HOST=…]]] [ADMIN_EMAIL=… [DISPLAY_NAME=…] [RESET=1]] [PROVISIONING_APP=… [PROVISIONING_ROLE=…] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]
 ```
 
 Idempotent, migrates first, runs in one transaction holding the `bootstrap`
@@ -29,9 +29,15 @@ named lock (a `locks` row). At least one of `--admin-email` / `--provisioning-ap
   the system tenant is not created on the way. `--tenant-placement` places a
   tenant it creates: `subdomain` (default, `{slug}.{PUBLIC_URL host}`) or
   `apex_realm` (`{PUBLIC_URL}/realms/{slug}`,
-  [deploy.md](deploy.md#realm-tenants)); anything else is refused by the
-  argument parser. For an existing tenant a different placement fails the run
-  (placements are fixed); the same one, or none, is fine.
+  [deploy.md](deploy.md#realm-tenants)), `custom` (the root of
+  `--tenant-host`) or `custom_realm` (`{tenant-host}/realms/{slug}`,
+  [deploy.md](deploy.md#custom-domains)); anything else is refused by the
+  argument parser. `--tenant-host` (needs `--tenant-placement`) is required
+  with the custom placements and refused with the others, validated like the
+  tenants API's `host` (a lower-case DNS name outside `PUBLIC_URL`'s host; a
+  second `custom` tenant on a host fails). For an existing tenant a
+  different placement or host fails the run (both are fixed); the same one,
+  or none, is fine.
 - `--admin-email`: as before — the user is created with a one-time password
   (printed once) and made a Global Admin.
 - `--provisioning-app <client_id>`: a confidential app (display name

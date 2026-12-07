@@ -128,8 +128,9 @@ Additional rules:
 // Tenant
 { "id", "slug",
   "placement": "subdomain|apex|apex_realm|custom|custom_realm", // fixed at creation
-  "origin": "https://{slug}.{PUBLIC_URL host}",   // browser origin of its host (apex / realm tenants: the apex's)
+  "origin": "https://{slug}.{PUBLIC_URL host}",   // browser origin of its host (apex / apex_realm: the apex's; custom*: the custom host's)
   "base_url": "https://{slug}.{PUBLIC_URL host}", // = issuer; realm tenants: "{origin}/realms/{slug}"
+  "host": null,                                   // custom / custom_realm: the custom host, fixed at creation
   "display_name", "is_system": false, "disabled": false,
   "audit_retention_days": 90, "mfa_policy": "optional|required",
   "logout_revokes_refresh_tokens": true, "allow_non_expiring_secrets": false,
@@ -211,7 +212,7 @@ have `actor_type: apply` (no `actor_id`); those of `oauth bootstrap`,
 | Method & path | Body | Response |
 |---|---|---|
 | `GET /api/v1/tenants` *paged* `?search=` (slug, name) | – | `Tenant`s |
-| `POST /api/v1/tenants` | `{ slug, display_name, admin_email, admin_display_name?, placement? (subdomain\|apex_realm, default subdomain) }` | 201 `{ tenant, admin: { id, email }, one_time_password }` |
+| `POST /api/v1/tenants` | `{ slug, display_name, admin_email, admin_display_name?, placement? (subdomain\|apex_realm\|custom\|custom_realm, default subdomain), host? (with custom\|custom_realm only) }` | 201 `{ tenant, admin: { id, email }, one_time_password }` |
 | `GET /api/v1/tenants/{slug}` | – | `Tenant` (also disabled ones) |
 | `PATCH /api/v1/tenants/{slug}` | `{ display_name?, disabled?, audit_retention_days? (30–3650), mfa_policy? (optional\|required), logout_revokes_refresh_tokens?, allow_non_expiring_secrets? }` | `Tenant` |
 | `GET /api/v1/tenants/{slug}/users` *paged* `?search=` (email, name) | – | that tenant's `User`s |
@@ -226,16 +227,23 @@ like punycode `xn--`; reserved service names like `www`, `mail`, `api`, `system`
 the configured `SYSTEM_TENANT_SLUG` and every slug the system tenant was
 renamed away from ([../deploy.md](../deploy.md#system-tenant-slug)) → 400; taken → 409).
 The new tenant lives at `{scheme}://{slug}.{PUBLIC_URL host}[:port]`, or with `placement:
-"apex_realm"` at `{PUBLIC_URL}/realms/{slug}` ([../deploy.md](../deploy.md#realm-tenants));
-any other placement → 400 (`apex` only comes from the one-time `APEX_TENANT` adoption, custom
-hosts aren't served yet). The placement is fixed: PATCH has no such field (unknown fields →
-400). Disabling makes the
+"apex_realm"` at `{PUBLIC_URL}/realms/{slug}` ([../deploy.md](../deploy.md#realm-tenants)),
+with `"custom"` at the root of `host`, with `"custom_realm"` at `{host}/realms/{slug}`
+([../deploy.md](../deploy.md#custom-domains)); any other placement → 400 (`apex` only comes
+from the one-time `APEX_TENANT` adoption). `host` is required with the custom placements and
+refused (400) with the others; it must be a lower-case ASCII DNS name (IDN as punycode, labels
+1–63, at most 253 characters, at least two labels, no port, no trailing dot, no IP address)
+that is neither `PUBLIC_URL`'s host nor a name under it (400); a second `custom` tenant on the
+same host → 409 (`custom_realm` tenants may share it, also with the `custom` one). No
+ownership of the host is checked. Placement and host are fixed: PATCH has no such fields
+(unknown fields → 400). Disabling makes the
 tenant 404 everywhere (sign-in, tokens, API); the system tenant and the
 apex tenant ([../deploy.md](../deploy.md#apex-tenant)) can't be disabled
 (403). `base_url` is the tenant's base URL and issuer (`Config::tenant_base_url`): the apex
-(`PUBLIC_URL`) for the apex tenant, `{PUBLIC_URL}/realms/{slug}` for a realm tenant; clients
+(`PUBLIC_URL`) for the apex tenant, `{PUBLIC_URL}/realms/{slug}` for an `apex_realm` tenant,
+`{scheme}://{host}[:port]` (+ `/realms/{slug}` for `custom_realm`) for a custom one; clients
 link to tenants by it. `origin` is the browser origin of its host (`Config::tenant_origin`,
-its CSRF / CORS / WebAuthn origin), which realm tenants share with the apex. A disabled tenant whose slug fails today's rules (created
+its CSRF / CORS / WebAuthn origin), which realm tenants share with their host. A disabled tenant whose slug fails today's rules (created
 before they existed, e.g. `www`) or is a slug the system tenant was renamed away from can't be
 re-enabled (`disabled: false` → 400): the server refuses to start with such a tenant enabled.
 

@@ -63,7 +63,8 @@ SAML 2.0 IdP (enterprise apps) and SAML SP (upstream brokering).
 ## Later
 
 **Custom domain aliases** for a tenant (e.g. `login.contoso.com` next to
-`contoso.{PUBLIC_URL host}`). Decided design: a tenant admin adds them; each
+`contoso.{PUBLIC_URL host}`) — unlike the `custom` / `custom_realm`
+placements (#143), where the custom host is the tenant's only address. Decided design: a tenant admin adds them; each
 must be globally unique; no DNS ownership proof; a system GlobalAdmin
 resolves collisions; an operator adds the ingress host and certificate.
 **Blocker:** per-domain certificates (ACME issuance and renewal for hosts

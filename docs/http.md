@@ -7,8 +7,9 @@ instead (`PUBLIC_URL` is its origin and issuer; its subdomain → 404;
 [deploy.md](deploy.md#apex-tenant)); an `apex_realm` tenant `{t}` lives only under
 `{PUBLIC_URL}/realms/{t}` (issuer `{PUBLIC_URL}/realms/{t}`, discovery at
 `{issuer}/.well-known/openid-configuration`, every route below under that prefix; see
-[Realm tenants](#realm-tenants)). (`custom` and `custom_realm` are derived but not served
-yet.) `Config::tenant_base_url` (issuer, every URL handed out) /
+[Realm tenants](#realm-tenants)); a `custom` tenant lives only at the root of its own host
+(`tenants.host`, issuer `{scheme}://{host}[:port]`), a `custom_realm` tenant `{t}` only
+under `/realms/{t}` of its host ([Custom hosts](#custom-hosts)). `Config::tenant_base_url` (issuer, every URL handed out) /
 `tenant_origin` (CSRF / CORS / WebAuthn origin) / `tenant_rp_id` take the tenant and are the
 only places that map it to its address, so issuer, redirect URIs, CSRF / CORS origin, RP ID,
 links and federation callback all follow it.
@@ -65,13 +66,31 @@ absolute-form authority kept) and leaves the slug as a `RealmPath` extension, so
 tenant runs exactly the routes, handlers and path extractors of a host tenant, and metric
 labels / log spans carry the same route templates (never the slug). `resolve_host` then
 serves it by the realm tenant of that slug placed on the request's host (`apex_realm` on the
-apex; a tenant host's `/realms/…` is 404) — unknown, malformed or disabled realm → 404,
+apex, `custom_realm` with that `host` on a custom host; a subdomain tenant host's `/realms/…` is 404) — unknown, malformed or disabled realm → 404,
 like an unknown host. A host serves its root tenant (the `apex` tenant, or the apex
 redirect) and its realm tenants side by side: the fixed `/realms/` prefix never collides
 with a root route, so slugs need no extra reservation. The probes answer `/healthz` /
 `/readyz` only outside realms, the Telegram webhook only at the apex root (both 404 under
 `/realms/{slug}`). `/realms`, `/realms/` and `/realms//…` are no realm path: the root
 tenant's routes see them (404).
+
+## Custom hosts
+
+An authority that is neither the apex nor `{label}.{PUBLIC_URL host}` is a custom host
+candidate (`HostKind::Custom`) when it passes the custom host rule
+(`PublicUrl::check_custom_host`, the same one tenant creation validates `host` with: a
+lower-case ASCII DNS name, IDN only as punycode, labels 1–63, at most 253 characters, at
+least two labels, no IP address, not the apex or a name under it) after ASCII case folding,
+on `PUBLIC_URL`'s port (a spelled-out default port counts as none; another port or a
+trailing dot → 404). Its root is served by the `custom` tenant whose `host` it is (looked up
+by the UNIQUE `custom_slot`), `/realms/{t}` by the `custom_realm` tenant `{t}` on that host;
+anything else — an unknown host, a host with only realm tenants at its root, another
+tenant's realm — is 404, and there is no redirect. The Telegram webhook is apex-only. The
+same `Host` / `:authority` rules apply as everywhere; `X-Forwarded-Host` is never read, so a
+proxy must pass the client's `Host` through. Scheme and port follow `PUBLIC_URL`
+(`https://{host}` unless `PUBLIC_URL` is http or names a port), and so do the cookie rules: a
+`custom` tenant has the host tenants' cookie names, a `custom_realm` tenant the per-slug ones
+([Realm tenants](#realm-tenants)); its CSRF / CORS / WebAuthn origin is the custom host's.
 
 Realm tenants share their host's browser origin. What separates them: per-tenant cookie
 names (`__Host-oauth_sid_{slug}`, `__Host-oauth_tx_{slug}`, `__Host-oauth_dev_{slug}`; host

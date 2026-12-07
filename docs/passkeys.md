@@ -21,7 +21,8 @@ webauthn-rs, no OpenSSL, no RustCrypto `p256` / `rsa`.
 
 Policy: **RP ID = the tenant host without port** (`acme.id.example.com`,
 dev `acme.localhost`; the apex host for the `apex` tenant,
-[deploy.md](deploy.md#apex-tenant), and for every realm tenant on it; `config.tenant_rp_id(tenant)`) so a
+[deploy.md](deploy.md#apex-tenant), and for every realm tenant on it; the custom host for `custom` /
+`custom_realm` tenants, [deploy.md](deploy.md#custom-domains); `config.tenant_rp_id(tenant)`) so a
 passkey belongs to one host; the origin must equal `config.tenant_origin(tenant)` byte for byte (a
 realm tenant's is its host's origin). Credentials stay per tenant: a passkey registered in one realm
 tenant is unknown to every other tenant, though the device's passkey picker may list the accounts of

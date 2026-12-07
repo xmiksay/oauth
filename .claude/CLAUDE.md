@@ -42,7 +42,7 @@ instance) backend + Vue 3 SPA served same-origin. Repo: `github.com:xmiksay/oaut
 | `make test-integration-mysql` | the same suite with `TEST_BACKEND=mysql`: a database per test on `TEST_MYSQL_URL` if set, else on a throwaway `mysql:8.4` container (RAM-backed, `--sql-mode` = `MYSQL_SQL_MODE`) the target starts and stops. Tests that can't apply to a backend start with `common::require_backend!(Postgres \| MySql, reason)` — the ONE skip mechanism, keep its uses minimal and backend-specific |
 | `make test-db-clean` | drop `oauth_it_*` databases and roles that killed test runs left on `TEST_DATABASE_URL` — only while no tests run (it drops live ones too) |
 | `make docker` | build image (`IMAGE=` to override tag), `GIT_SHA` build arg = the checkout's HEAD |
-| `make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name] [TENANT_PLACEMENT=subdomain\|apex_realm]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read\|read-write] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]` | migrate, then create the system tenant (`SYSTEM_TENANT_SLUG`, or `TENANT`, named `TENANT_NAME` and placed `TENANT_PLACEMENT` (default `subdomain`; another than an existing tenant's → refused) when created) + Global Admin (named `DISPLAY_NAME` when created) and / or a client-credentials app holding a management API role (idempotent; `RESET=1` issues a new one-time password, `ROTATE=1` a new client secret; either is printed once; `ADOPT=1` takes over an existing app that holds no provisioning role; `OUTPUT=json`: exactly one JSON object on stdout, logs on stderr, nothing on stdout on failure — [docs/provisioning.md](../docs/provisioning.md#--output-json)) |
+| `make bootstrap ADMIN_EMAIL=… [DISPLAY_NAME=name] [RESET=1] [TENANT=slug [TENANT_NAME=name] [TENANT_PLACEMENT=subdomain\|apex_realm\|custom\|custom_realm [TENANT_HOST=host]]] [PROVISIONING_APP=id [PROVISIONING_ROLE=read\|read-write] [ROTATE=1] [ADOPT=1]] [OUTPUT=json]` | migrate, then create the system tenant (`SYSTEM_TENANT_SLUG`, or `TENANT`, named `TENANT_NAME` and placed `TENANT_PLACEMENT` on `TENANT_HOST` (custom placements only; default `subdomain`; another placement or host than an existing tenant's → refused) when created) + Global Admin (named `DISPLAY_NAME` when created) and / or a client-credentials app holding a management API role (idempotent; `RESET=1` issues a new one-time password, `ROTATE=1` a new client secret; either is printed once; `ADOPT=1` takes over an existing app that holds no provisioning role; `OUTPUT=json`: exactly one JSON object on stdout, logs on stderr, nothing on stdout on failure — [docs/provisioning.md](../docs/provisioning.md#--output-json)) |
 | `make apply FILE=tenant.yaml [DRY_RUN=1]` | `oauth apply`: declarative tenant state in one transaction ([docs/provisioning.md](../docs/provisioning.md)); `DRY_RUN=1` prints the diff and rolls back |
 | `make telegram-webhook` | `oauth telegram set-webhook`: register `{PUBLIC_URL}/telegram/webhook` + secret with the bot (loads `.env`) |
 
@@ -178,10 +178,16 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
 - Tenancy follows the tenant's stored placement (`tenants.placement`, fixed at
   creation; `entity::enums::TenantPlacement`): a `subdomain` tenant `t` lives at
   `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex (its subdomain
-  → 404), an `apex_realm` tenant `t` only at `{PUBLIC_URL}/realms/t` (tenants API
-  `placement` / bootstrap `--tenant-placement` create `subdomain` or `apex_realm`,
-  `directory::CREATABLE_PLACEMENTS`); `custom` / `custom_realm` are derived but not
-  served yet (#143). Realm paths are stripped before routing
+  → 404), an `apex_realm` tenant `t` only at `{PUBLIC_URL}/realms/t`, a `custom`
+  tenant only at the root of its `tenants.host`, a `custom_realm` tenant `t` only at
+  `{host}/realms/t` (tenants API `placement` + `host` / bootstrap `--tenant-placement`
+  + `--tenant-host` create all four, `directory::CREATABLE_PLACEMENTS`; placement
+  and host go through `directory::TenantAddress::new`; the host rule is
+  `PublicUrl::check_custom_host` — lower-case DNS name, no port, not the apex nor
+  under it — shared with `host_kind`'s `HostKind::Custom`, so a stored host is
+  exactly one requests can reach; a second `custom` tenant on a host → 409 via
+  `db::errors::TENANTS_CUSTOM_SLOT`; no ownership proof, DNS / TLS / ingress are
+  ops' job, [docs/deploy.md](../docs/deploy.md#custom-domains)). Realm paths are stripped before routing
   (`tenancy::realm::strip` wraps the whole router; a `RealmPath` extension
   carries the slug to `resolve_host`), so a realm tenant runs exactly the host
   routes: never register a route under `/realms/`, never read the realm from
@@ -206,7 +212,8 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   several `Host` headers → 400; default port normalised; unknown / disabled /
   other-port / nested hosts, tenants with a now-invalid slug and regular
   tenants on a retired system tenant slug → 404; apex →
-  the `apex` tenant, or without one `/` → system admin portal; `/telegram/webhook`
+  the `apex` tenant, or without one `/` → system admin portal; a custom host →
+  its `custom` tenant (exact, case-folded, `PUBLIC_URL`'s port), else 404; `/telegram/webhook`
   is apex-only and never a tenant route); never read `X-Forwarded-Host` / `Forwarded`. Startup
   (`db::migrate_and_reconcile`) first reconciles the system tenant's slug with
   `config.system_tenant_slug` (`directory::reconcile_system_slug`: mismatch →

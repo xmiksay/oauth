@@ -46,6 +46,14 @@
 #       name: letsencrypt-dns01
 # A wildcard covers exactly one label, matching the server: `a.b.id.example.com`
 # is never a tenant.
+#
+# Custom domains (tenants placed `custom` / `custom_realm` on e.g.
+# `login.contoso.com`, docs/deploy.md#custom-domains): the server proves no
+# ownership and provisions nothing. Per custom host, ops add a DNS record
+# pointing at the ingress, a certificate (the wildcard doesn't cover it; an
+# HTTP-01 cert-manager issuer is enough, e.g. via the
+# `cert-manager.io/cluster-issuer` annotation on a separate Ingress) and an
+# Ingress rule for that host like the ones below, Host passed through.
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -196,7 +204,7 @@ spec:
 # The ingress must pass the client's `Host` through unchanged (the default for
 # ingress-nginx and most controllers): the server resolves the tenant from it
 # and ignores X-Forwarded-Host. Issuer, redirects and the CSRF origin come from
-# PUBLIC_URL plus the tenant slug in the DB, so a client-chosen Host only
+# PUBLIC_URL plus the tenant's stored placement (slug, custom host), so a client-chosen Host only
 # reaches a tenant it could visit anyway — but no shared cache / CDN in front
 # may key on the path without the Host. ingress-nginx: keep
 # `use-forwarded-headers` off unless a trusted proxy sits in front of it.

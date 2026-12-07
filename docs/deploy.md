@@ -194,8 +194,31 @@ accepted:
   foreign script, so this needs a bug that bypasses it.
 
 Tenants that need strong isolation from each other (separate cookie jar,
-storage and passkey RP) belong on their own host: the `subdomain` (or, from
-#147, custom-domain) placement.
+storage and passkey RP) belong on their own host: the `subdomain` or
+`custom` placement.
+
+<a id="custom-domains"></a>**Custom domains.** A tenant created with
+placement `custom` + `host` (tenants API `placement` / `host`, `bootstrap
+--tenant-placement custom --tenant-host login.contoso.com`) lives at the
+root of that host (issuer `https://login.contoso.com`); `custom_realm`
+places it at `{host}/realms/{slug}` instead. One host may carry one `custom`
+tenant and any number of `custom_realm` tenants (the realm isolation
+trade-offs above apply to them). The host is a lower-case DNS name (IDN as
+punycode), no port, at least two labels, and neither `PUBLIC_URL`'s host nor
+a name under it (those are the derived placements); it is fixed at
+creation, and a second `custom` tenant on a host → 409. Scheme and port
+follow `PUBLIC_URL`: with `PUBLIC_URL=https://id.example.com:8443` the
+tenant is `https://login.contoso.com:8443`. There is **no ownership proof**:
+the system admin is trusted to name only hosts the deployment serves.
+**DNS, TLS and ingress are ops' job**, nothing in the server provisions
+them: point the name (CNAME / A) at the load balancer, give the ingress a
+rule for that host passing the original `Host` through (the server never
+reads `X-Forwarded-Host`), and a certificate for it (e.g. cert-manager with
+an HTTP-01 issuer, one `Certificate` / ingress TLS entry per custom host; the
+wildcard certificate of `*.{PUBLIC_URL host}` does not cover it). Until all
+three exist the tenant is simply unreachable. A request for a host no tenant
+has is 404. Changing `PUBLIC_URL` so that a custom host falls under it makes
+that tenant unreachable (the host is then read as a subdomain or the apex).
 
 **Database.** `DATABASE_URL`'s scheme picks the backend: `postgres://`
 (PostgreSQL), `mysql://` (MySQL 8, below) or `sqlite://` (SQLite, below).
