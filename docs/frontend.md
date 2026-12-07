@@ -17,8 +17,10 @@ default `system` (`tenant-defines.ts` also refuses a malformed slug or an `APEX_
 it). Only the dev server reads the `.env`: `vite build` and vitest always get `system` / no apex
 tenant, so tests are hermetic and a local `.env` can't break a build. Another tenant's origin comes
 from the tenant object's `base_url` (management API), never from swapping host labels — except the
-create-tenant form's preview of a not-yet-created tenant, which is always created on its subdomain
-(`stores/tenant` `tenantOrigin`). Whether the page's tenant IS the system tenant comes from
+create-tenant form's preview of a not-yet-created tenant (`areas/admin/access/placement`
+`previewBaseUrl`, mirroring `Config::tenant_base_url`: the system tenant's page is always on its
+subdomain, so the apex is the current host minus its first label, and scheme and port are the
+page's). Whether the page's tenant IS the system tenant comes from
 `me.tenant_is_system` (`auth.isSystemAdmin` = that + GlobalAdmin), never from the host label; dev
 runs Vite on `*.localhost:5173`, proxying backend paths with the `Host` kept
 (`PUBLIC_URL=http://localhost:5173`).
@@ -219,8 +221,15 @@ dev server proxies `/realms/…` whole to the backend, which serves realm pages 
   `GET settings`) and lists such secrets as "Never". Caller-supplied values are an API /
   automation feature, not offered in the UI.
 - **Tenants** (admin `areas/admin/access/TenantsPage`, nav "Tenants": only for a Global Admin
-  of the system tenant, `auth.isSystemAdmin`): list, create (first admin's one-time password via `SecretOnceDialog`),
-  edit, enable / disable. Every tenant but the system one links "Users" to
+  of the system tenant, `auth.isSystemAdmin`): list, create (`CreateTenantDialog`; first admin's one-time password via `SecretOnceDialog`),
+  edit, enable / disable. The list shows each tenant's placement (`placement.ts`
+  `PLACEMENT_LABELS`, the custom host under it) and links its `base_url`. Create picks a
+  placement — `subdomain` (default), `apex_realm`, `custom`, `custom_realm`; `apex` is never
+  offered, it only comes from the `APEX_TENANT` adoption and shows read-only — with a host input
+  only for the custom ones (format hint; the server validates, its 400 / 409 render through
+  `ErrorAlert`) and a preview of the resulting issuer / base URL; it sends `placement` always and
+  `host` only for a custom placement (a host typed before switching back is dropped). Placement,
+  host and base URL are fixed at creation: the edit dialog (`EditTenantDialog`) only shows them. Every tenant but the system one links "Users" to
   `/admin/tenants/{slug}/users` (`TenantUsersPage`, also for disabled tenants), whose
   `TenantUsersList` (fresh search, page and selection per tenant because AdminLayout keys the
   page on `:slug` via `adminPageKey`) lists `tenants/{slug}/users` (search; disabled / "No password" badges) and, for the

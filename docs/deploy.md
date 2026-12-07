@@ -159,7 +159,7 @@ subdomains; the server still verifies the RP ID hash and the exact origin
 per tenant, so it is only ever accepted by the apex tenant.
 
 <a id="realm-tenants"></a>**Realm tenants.** A tenant created with
-placement `apex_realm` (tenants API `placement`, `bootstrap
+placement `apex_realm` (admin Tenants page, tenants API `placement`, `bootstrap
 --tenant-placement apex_realm`) lives at `{PUBLIC_URL}/realms/{slug}`
 (Keycloak-shaped issuer; clients find the endpoints by discovery): no DNS
 record, wildcard certificate or ingress rule of its own, only the apex — so
@@ -198,7 +198,7 @@ storage and passkey RP) belong on their own host: the `subdomain` or
 `custom` placement.
 
 <a id="custom-domains"></a>**Custom domains.** A tenant created with
-placement `custom` + `host` (tenants API `placement` / `host`, `bootstrap
+placement `custom` + `host` (admin Tenants page, tenants API `placement` / `host`, `bootstrap
 --tenant-placement custom --tenant-host login.contoso.com`) lives at the
 root of that host (issuer `https://login.contoso.com`); `custom_realm`
 places it at `{host}/realms/{slug}` instead. One host may carry one `custom`
