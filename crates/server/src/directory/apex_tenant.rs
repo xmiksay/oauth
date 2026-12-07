@@ -4,15 +4,26 @@
 //! placements existed).
 
 use anyhow::{Context, bail};
-use entity::{enums::TenantPlacement, tenants};
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+use entity::{
+    enums::{Outcome, TenantPlacement},
+    tenants,
 };
+use sea_orm::{
+    ActiveEnum, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+};
+use serde_json::json;
 
 use crate::{
+    audit::{self, Actor, Event, EventType, Target},
     config::Config,
-    db::lock::{LockRows, RowLock},
 };
+
+fn disabled(slug: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "APEX_TENANT `{slug}` is disabled; enable it (with APEX_TENANT unset) or unset \
+         APEX_TENANT"
+    )
+}
 
 /// Startup (`db::migrate_and_reconcile`, inside its locked transaction):
 /// with `APEX_TENANT` set and no `apex` tenant stored, the named tenant
@@ -44,14 +55,11 @@ pub async fn adopt(conn: &impl ConnectionTrait, config: &Config) -> anyhow::Resu
         );
         return Ok(());
     }
-    // Locked like the tenants API's PATCH: a concurrent disable either
-    // commits first (seen below, refused) or sees the adopted placement.
     let named = tenants::Entity::find()
         .filter(tenants::Column::Slug.eq(slug))
-        .lock_rows(conn.get_database_backend(), RowLock::NoKeyUpdate)
         .one(conn)
         .await
-        .context("locking the APEX_TENANT tenant")?;
+        .context("looking up the APEX_TENANT tenant")?;
     let tenant = match named {
         None => bail!(
             "APEX_TENANT `{slug}`: no such tenant. Create it on the system tenant's admin \
@@ -60,23 +68,56 @@ pub async fn adopt(conn: &impl ConnectionTrait, config: &Config) -> anyhow::Resu
         Some(t) if t.is_system => {
             bail!("APEX_TENANT `{slug}` is the system tenant, which can't be served on the apex")
         }
-        Some(t) if t.disabled => bail!(
-            "APEX_TENANT `{slug}` is disabled; enable it (with APEX_TENANT unset) or unset \
-             APEX_TENANT"
-        ),
+        Some(t) if t.disabled => return Err(disabled(slug)),
         Some(t) if t.placement != TenantPlacement::Subdomain => bail!(
             "APEX_TENANT `{slug}` is not a subdomain tenant, only one can be adopted; \
              unset APEX_TENANT"
         ),
         Some(t) => t,
     };
+    // No row lock before the write: the UPDATE re-checks `disabled` itself,
+    // so a concurrent disable (the tenants API's PATCH locks the row) either
+    // commits first and this matches nothing, or waits and then sees the
+    // adopted placement (403). Holding the tenant row any earlier would only
+    // widen the window in which MySQL's FK checks (shared locks on it) can
+    // deadlock against `builtin_apps::reconcile_all` below.
     let placement = TenantPlacement::Apex;
-    let mut row: tenants::ActiveModel = tenant.into();
-    row.placement = Set(placement);
-    row.apex_slot = Set(placement.apex_slot());
-    row.custom_slot = Set(placement.custom_slot(None));
-    row.updated_at = Set(chrono::Utc::now().fixed_offset());
-    row.update(conn).await.context("adopting the apex tenant")?;
+    let changes = tenants::ActiveModel {
+        placement: Set(placement),
+        apex_slot: Set(placement.apex_slot()),
+        custom_slot: Set(placement.custom_slot(None)),
+        updated_at: Set(chrono::Utc::now().fixed_offset()),
+        ..Default::default()
+    };
+    let adopted = tenants::Entity::update_many()
+        .set(changes)
+        .filter(tenants::Column::Id.eq(tenant.id))
+        .filter(tenants::Column::Disabled.eq(false))
+        .filter(tenants::Column::Placement.eq(TenantPlacement::Subdomain))
+        .exec(conn)
+        .await
+        .context("adopting the apex tenant")?;
+    if adopted.rows_affected != 1 {
+        return Err(disabled(slug));
+    }
+    audit::record(
+        conn,
+        Event {
+            tenant_id: tenant.id,
+            actor: Actor::System,
+            event_type: EventType::TenantUpdate,
+            target: Some(Target::Tenant(tenant.id)),
+            outcome: Outcome::Success,
+            ip: None,
+            details: json!({
+                "slug": slug,
+                "fields": ["placement"],
+                "placement": placement.to_value(),
+                "via": "startup",
+            }),
+        },
+    )
+    .await?;
     tracing::warn!(
         tenant = slug,
         "APEX_TENANT adopted: the tenant is now stored as the apex tenant and the variable is \

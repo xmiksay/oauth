@@ -36,7 +36,7 @@ use crate::{
 /// The tenant `slug` names: unknown → 404, the system tenant → 400.
 /// Disabled tenants are allowed (their admins may be why it was disabled).
 async fn target_tenant(conn: &impl ConnectionTrait, slug: &str) -> AppResult<tenants::Model> {
-    let tenant = by_slug(conn, slug).await?;
+    let tenant = by_slug(conn, slug, None).await?;
     if tenant.is_system {
         return Err(AppError::BadRequest(
             "manage the system tenant's users through /api/v1/users".into(),

@@ -18,7 +18,9 @@ tenants are 404 everywhere, and so are enabled tenants whose slug today's rules 
 that hold a slug the system tenant was renamed away from (`retired_tenant_slugs`; startup
 refuses to run with any — rename or disable them). Without an `apex` tenant the apex serves
 only `GET /` → 302 `{scheme}://{SYSTEM_TENANT_SLUG}.{host}/admin` and the Telegram webhook (404 on tenant
-hosts); with one, the webhook and that tenant's routes (404 while it is disabled). Other paths below are per tenant host.
+hosts); with one, the webhook and that tenant's routes (404 while it is disabled). Either way the
+apex looks up its tenant in the database on every request but the webhook (database down → 500, also
+for the redirect). Other paths below are per tenant host.
 
 Trust model: issuer, redirect URLs and the CSRF origin all derive from `PUBLIC_URL` plus
 the tenant's slug in the DB, never from request text, so a client choosing its `Host`

@@ -89,13 +89,21 @@ pub async fn list(
     Ok(page.map(|t| view(&state.config, &t)))
 }
 
-pub(super) async fn by_slug(conn: &impl ConnectionTrait, slug: &str) -> AppResult<tenants::Model> {
+/// The tenant a path names (404 for a malformed slug too), optionally
+/// row-locked.
+pub(super) async fn by_slug(
+    conn: &impl ConnectionTrait,
+    slug: &str,
+    lock: Option<RowLock>,
+) -> AppResult<tenants::Model> {
     if slug::validate_format(slug).is_err() {
         return Err(AppError::NotFound);
     }
-    directory::find_tenant_by_slug(conn, slug)
-        .await?
-        .ok_or(AppError::NotFound)
+    let mut find = tenants::Entity::find().filter(tenants::Column::Slug.eq(slug));
+    if let Some(lock) = lock {
+        find = find.lock_rows(conn.get_database_backend(), lock);
+    }
+    find.one(conn).await?.ok_or(AppError::NotFound)
 }
 
 pub async fn get(
@@ -105,7 +113,7 @@ pub async fn get(
 ) -> AppResult<axum::Json<Value>> {
     Ok(axum::Json(view(
         &state.config,
-        &by_slug(&state.db, &slug).await?,
+        &by_slug(&state.db, &slug, None).await?,
     )))
 }
 
@@ -195,18 +203,10 @@ async fn save(
     slug: &str,
     body: &UpdateTenant,
 ) -> AppResult<tenants::Model> {
-    if slug::validate_format(slug).is_err() {
-        return Err(AppError::NotFound);
-    }
-    // Locked: the startup `APEX_TENANT` adoption locks the row too, so a
-    // concurrent disable either sees the adopted placement (403 below) or
-    // commits first and the adoption sees it disabled (refused).
-    let tenant = tenants::Entity::find()
-        .filter(tenants::Column::Slug.eq(slug))
-        .lock_rows(txn.get_database_backend(), RowLock::NoKeyUpdate)
-        .one(txn)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    // Locked: the startup `APEX_TENANT` adoption's UPDATE re-checks
+    // `disabled`, so a concurrent disable either sees the adopted placement
+    // (403 below) or commits first and the adoption matches nothing (refused).
+    let tenant = by_slug(txn, slug, Some(RowLock::NoKeyUpdate)).await?;
     if body.disabled == Some(true) {
         if tenant.is_system {
             return Err(AppError::Forbidden(
@@ -295,7 +295,7 @@ pub async fn update(
     if body.disabled == Some(false) {
         // Startup refuses enabled tenants whose slug fails today's rules, so
         // enabling one would stop every new replica.
-        let tenant = by_slug(&state.db, &slug).await?;
+        let tenant = by_slug(&state.db, &slug, None).await?;
         if !tenant.is_system {
             if slug::validate(&tenant.slug, &state.config.system_tenant_slug).is_err() {
                 return Err(AppError::BadRequest(format!(

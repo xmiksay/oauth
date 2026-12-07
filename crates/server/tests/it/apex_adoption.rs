@@ -9,13 +9,18 @@ use crate::common::{
     PUBLIC_URL, at,
     flow::{Fixture, T},
 };
-use entity::{enums::TenantPlacement, tenants};
+use entity::{
+    audit_events,
+    enums::{ActorType, TenantPlacement},
+    tenants,
+};
 use oauth_server::{
     config::Config,
     db,
     directory::{self, NewTenant, builtin_apps},
 };
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+use serde_json::json;
 
 fn with_apex(f: &Fixture, slug: &str) -> Config {
     common::config_with(&f.config.database_url, PUBLIC_URL, &[("APEX_TENANT", slug)]).unwrap()
@@ -36,6 +41,16 @@ async fn placement(f: &Fixture, slug: &str) -> (TenantPlacement, Option<bool>) {
         .unwrap()
         .unwrap();
     (t.placement, t.apex_slot)
+}
+
+/// `tenant.update` events in the tenant's own log.
+async fn updates(f: &Fixture) -> Vec<audit_events::Model> {
+    audit_events::Entity::find()
+        .filter(audit_events::Column::TenantId.eq(f.tenant.id))
+        .filter(audit_events::Column::EventType.eq("tenant.update"))
+        .all(&f.db)
+        .await
+        .unwrap()
 }
 
 /// The admin portal's `(redirect_uris, post_logout_redirect_uris)`.
@@ -90,6 +105,15 @@ async fn adopted_once_then_stored() {
     );
     let my = common::mgmt::app_by_client_id(&f.db, f.tenant.id, builtin_apps::MY_ACCOUNT).await;
     assert_eq!(my.redirect_uris, [apex("/myaccount/callback")]);
+    // Audited once, by the system, in the tenant's own log.
+    let [event] = updates(&f).await.try_into().unwrap();
+    assert_eq!(event.actor_type, ActorType::System);
+    assert_eq!(event.actor_id, None);
+    assert_eq!(event.target_id, Some(f.tenant.id));
+    assert_eq!(
+        event.details,
+        json!({ "slug": T, "fields": ["placement"], "placement": "apex", "via": "startup" })
+    );
 
     // Restarting with the same value is a no-op, and without it the tenant
     // stays on the apex: the placement is stored, not configured.
@@ -102,6 +126,7 @@ async fn adopted_once_then_stored() {
         admin_uris(&f).await,
         (vec![apex("/admin/callback")], vec![apex("/admin")])
     );
+    assert_eq!(updates(&f).await.len(), 1, "a restart audits nothing");
 
     // Naming another tenant now is refused, and changes nothing.
     let err = db::migrate_and_reconcile(&f.db, &with_apex(&f, "fabrikam"))

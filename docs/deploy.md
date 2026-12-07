@@ -137,7 +137,12 @@ tenant becomes the apex tenant through **`APEX_TENANT=<slug>`, adopted
 once**: at startup, if it is set and no tenant is `apex` yet, that tenant
 (which must exist, be enabled, be a regular tenant on its subdomain) is
 stored as `apex`, startup points its built-in SPAs' redirect URIs at the
-apex, and a warning says the variable is ignored from now on. Set to the
+apex, records a `tenant.update` audit event (`fields: ["placement"]`,
+`via: "startup"`) in that tenant's log, and a warning says the variable is
+ignored from now on. On MySQL the adoption's write to the tenant row can
+deadlock with a request on another replica that is inserting under that
+tenant; the deadlock rolls the adoption back and fails that start, and the
+next start adopts. Set to the
 stored apex tenant's slug it only logs that warning; naming **another**
 tenant makes startup refuse. Unsetting it no longer moves the tenant back
 (that would take a placement change, which nothing offers). So create the
