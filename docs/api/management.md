@@ -125,7 +125,7 @@ Additional rules:
 
 ```jsonc
 // Tenant
-{ "id", "slug", "origin": "https://{slug}.{PUBLIC_URL host}", // the apex origin for the APEX_TENANT
+{ "id", "slug", "origin": "https://{slug}.{PUBLIC_URL host}", // its base URL: the apex origin for the apex tenant
   "display_name", "is_system": false, "disabled": false,
   "audit_retention_days": 90, "mfa_policy": "optional|required",
   "logout_revokes_refresh_tokens": true, "allow_non_expiring_secrets": false,
@@ -223,9 +223,9 @@ the configured `SYSTEM_TENANT_SLUG` and every slug the system tenant was
 renamed away from ([../deploy.md](../deploy.md#system-tenant-slug)) → 400; taken → 409).
 The new tenant lives at `{scheme}://{slug}.{PUBLIC_URL host}[:port]`. Disabling makes the
 tenant 404 everywhere (sign-in, tokens, API); the system tenant and the
-`APEX_TENANT` ([../deploy.md](../deploy.md#apex-tenant)) can't be disabled
-(403). `origin` is the tenant's origin and issuer, which for the `APEX_TENANT`
-is the apex (`PUBLIC_URL`); clients link to tenants by it. A disabled tenant whose slug fails today's rules (created
+apex tenant ([../deploy.md](../deploy.md#apex-tenant)) can't be disabled
+(403). `origin` is the tenant's base URL and issuer (`Config::tenant_base_url`), which for the
+apex tenant is the apex (`PUBLIC_URL`); clients link to tenants by it. A disabled tenant whose slug fails today's rules (created
 before they existed, e.g. `www`) or is a slug the system tenant was renamed away from can't be
 re-enabled (`disabled: false` → 400): the server refuses to start with such a tenant enabled.
 

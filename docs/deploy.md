@@ -22,7 +22,7 @@ state, [provisioning.md](provisioning.md)) and `oauth telegram set-webhook`
 (with Telegram).
 
 **Hosts and TLS.** Tenant `t` lives at `t.<PUBLIC_URL host>` and the apex
-serves the system redirect (or the [`APEX_TENANT`](#apex-tenant)) and the
+serves the system redirect (or the [apex tenant](#apex-tenant)) and the
 Telegram webhook, so DNS and the ingress
 need both the apex and a one-label wildcard (`id.example.com`,
 `*.id.example.com`) routed to the app, and TLS needs a certificate covering
@@ -71,7 +71,7 @@ commented list.
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (with `TELEGRAM_BOT_USERNAME`) | `COOKIE_SECURE`, `TRUSTED_PROXY_HEADER`, `WEB_DIST_DIR` |
 | | `SMTP_FROM`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_API_URL` |
 | | `SYSTEM_TENANT_SLUG` (default `system`), `SYSTEM_TENANT_RENAME` (`1` / `0`, default `0`) |
-| | `APEX_TENANT` (unset) |
+| | `APEX_TENANT` (unset; adopted once, then ignored — [apex tenant](#apex-tenant)) |
 
 Email is on only with both `SMTP_URL` and `SMTP_FROM`, Telegram only with all
 three `TELEGRAM_*` above; a partial set fails startup. Back up
@@ -116,32 +116,41 @@ An enabled regular tenant on a retired slug makes startup refuse to run
 until it is disabled or renamed.
 
 <a id="apex-tenant"></a>**Apex tenant.** By default the apex (`PUBLIC_URL`
-itself) only redirects `GET /` to the system tenant's admin center. Set
-`APEX_TENANT=<slug>` to serve one regular tenant there instead — e.g. the
-production tenant at `https://id.example.com` rather than
-`https://prod.id.example.com`. That tenant then lives **only** on the apex:
-its issuer, discovery, JWKS, every protocol, login and management endpoint,
-the SPA (`/`, `/login`, `/logout`, `/device`, `/myaccount`, `/admin`), its
-cookies (host-only, so they stay on the apex), the login API's CSRF origin,
-CORS, back-channel logout `iss`, federation callback URL
-(`{PUBLIC_URL}/federation/callback`), email / notice links and its passkey RP
-ID (the apex host) all use the apex origin, and its old subdomain answers 404.
-Other tenants, the system tenant included, stay on their subdomains;
-`/telegram/webhook` stays a reserved apex path and the probes answer on any
-host. Startup refuses a slug that is not a regular tenant slug, is the system
-tenant's, names no tenant, or names a disabled one, so create the tenant first
-(with `APEX_TENANT` unset) and then set it on every replica; while it is set,
-the tenant can't be disabled (403). Unset = the default redirect.
-Startup points the tenant's built-in SPAs' redirect URIs at the apex (and back
-when unset). **Moving an existing tenant to or from the apex changes its
+itself) only redirects `GET /` to the system tenant's admin center. One
+regular tenant can be served there instead — e.g. the production tenant at
+`https://id.example.com` rather than `https://prod.id.example.com`: the
+tenant whose stored placement (`tenants.placement`) is `apex` (at most one;
+the schema's UNIQUE `apex_slot` enforces it). That tenant then lives **only**
+on the apex: its issuer, discovery, JWKS, every protocol, login and
+management endpoint, the SPA (`/`, `/login`, `/logout`, `/device`,
+`/myaccount`, `/admin`), its cookies (host-only, so they stay on the apex),
+the login API's CSRF origin, CORS, back-channel logout `iss`, federation
+callback URL (`{PUBLIC_URL}/federation/callback`), email / notice links and
+its passkey RP ID (the apex host) all use the apex origin, and its old
+subdomain answers 404. Other tenants, the system tenant included, stay on
+their subdomains; `/telegram/webhook` stays a reserved apex path and the
+probes answer on any host. The apex tenant can't be disabled (403); a
+disabled one (by hand) is simply not served.
+
+A placement is fixed once stored; until the tenants API can set it, a
+tenant becomes the apex tenant through **`APEX_TENANT=<slug>`, adopted
+once**: at startup, if it is set and no tenant is `apex` yet, that tenant
+(which must exist, be enabled, be a regular tenant on its subdomain) is
+stored as `apex`, startup points its built-in SPAs' redirect URIs at the
+apex, and a warning says the variable is ignored from now on. Set to the
+stored apex tenant's slug it only logs that warning; naming **another**
+tenant makes startup refuse. Unsetting it no longer moves the tenant back
+(that would take a placement change, which nothing offers). So create the
+tenant first (with `APEX_TENANT` unset), set it on every replica for one
+start, then remove it. **Moving an existing tenant to the apex changes its
 issuer and origin**, with the same consequences as a
-[system tenant rename](#system-tenant-slug): tokens it issued stop validating,
-browser sessions stay behind, passkeys (bound to the old host as RP ID) stop
-working, and relying parties and upstream identity providers (federation
-callback URL) must be updated. A passkey registered on the apex names the apex
-host as RP ID, which browsers would also accept on its subdomains; the server
-still verifies the RP ID hash and the exact origin per tenant, so it is only
-ever accepted by the apex tenant.
+[system tenant rename](#system-tenant-slug): tokens it issued stop
+validating, browser sessions stay behind, passkeys (bound to the old host as
+RP ID) stop working, and relying parties and upstream identity providers
+(federation callback URL) must be updated. A passkey registered on the apex
+names the apex host as RP ID, which browsers would also accept on its
+subdomains; the server still verifies the RP ID hash and the exact origin
+per tenant, so it is only ever accepted by the apex tenant.
 
 **Database.** `DATABASE_URL`'s scheme picks the backend: `postgres://`
 (PostgreSQL), `mysql://` (MySQL 8, below) or `sqlite://` (SQLite, below).
@@ -383,6 +392,19 @@ no deployment environment: CI only reads code and writes packages.
    from [Upgrade notes](#upgrade-notes) **before** pushing the tag.
 
 ## Upgrade notes
+
+### Stored tenant placement (migration `m20261207_000003_tenant_placement`)
+
+The migration adds `tenants.placement` (every existing tenant becomes
+`subdomain`), `tenants.host` and the slot columns `apex_slot` /
+`custom_slot`; nothing changes for a deployment without `APEX_TENANT`. With
+`APEX_TENANT` set, the first start of this version stores that tenant as the
+`apex` tenant (same checks as before: it must exist, be enabled and not be
+the system tenant) and logs a warning that the variable is now ignored —
+remove it from the deployment afterwards. Keeping it is harmless while it
+names the same tenant, but changing it to another tenant makes startup
+refuse, and unsetting it no longer moves the tenant back to its subdomain
+([apex tenant](#apex-tenant)). No pre-check is needed.
 
 ### Upgrading to 0.4.0
 

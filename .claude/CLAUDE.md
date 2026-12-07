@@ -64,7 +64,7 @@ checked at connect ([docs/deploy.md](../docs/deploy.md#mysql)) — or
 `SYSTEM_TENANT_SLUG` (system), `SYSTEM_TENANT_RENAME` (0; `1` lets startup
 rename a stored system tenant to a changed slug — new issuer, see
 [docs/deploy.md](../docs/deploy.md#system-tenant-slug)), `APEX_TENANT`
-(unset; a regular tenant served on the apex instead of its subdomain —
+(unset; adopted once at startup as the stored `apex` tenant, then ignored —
 [docs/deploy.md](../docs/deploy.md#apex-tenant)),
 `SMTP_URL` + `SMTP_FROM` (both or neither; unset hides every email feature —
 [docs/email.md](../docs/email.md)). `SMTP_URL` is a secret, `SMTP_FROM`
@@ -167,35 +167,48 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   on those columns) and lookups compare the key. "At most one" rows use a
   nullable slot column under a UNIQUE + CHECK (`tenants.system_slot`,
   `signing_keys.slot` = `KeyStatus::slot`, `consent_grants.admin_grant` =
-  `consent::admin_grant`): set it wherever the source column is written.
+  `consent::admin_grant`, `tenants.apex_slot` / `custom_slot` =
+  `TenantPlacement::apex_slot` / `custom_slot` — those two without the tying
+  CHECK, which can't be added to an existing table portably): set it wherever
+  the source column is written.
   Rationale in `crates/migration/src/lib.rs`.
 - Service code (`directory`, `keys`) is plain async functions over
   `ConnectionTrait` / `TransactionTrait`; `directory` returns the typed
   `DirectoryError` (→ `AppError`: 400 / 409 / 404 / 500).
-- Tenancy is by host only: tenant `t` lives at `t.{PUBLIC_URL host}[:port]`, its
-  issuer is that origin (`Config::tenant_origin` / `issuer`; `PUBLIC_URL` is an origin,
-  no path) — except `config.apex_tenant` (`APEX_TENANT`), which lives only on the
-  apex (its subdomain → 404). Derive every tenant URL, issuer, CSRF / CORS origin
-  and RP ID from `Config::tenant_origin` / `issuer` / `tenant_rp_id`, never from
-  `public_url` + slug; the SPA learns its tenant from the `oauth-tenant` `<meta>`
+- Tenancy follows the tenant's stored placement (`tenants.placement`, fixed at
+  creation; `entity::enums::TenantPlacement`): a `subdomain` tenant `t` lives at
+  `t.{PUBLIC_URL host}[:port]`, the `apex` tenant only on the apex (its subdomain
+  → 404); `apex_realm` / `custom` / `custom_realm` are derived but not served yet
+  (#143). Scheme and port always follow `PUBLIC_URL` (an origin, no path).
+  Derive everything from the tenant row, never from `public_url` + slug:
+  `Config::tenant_base_url` (= `issuer`; origin + `/realms/{slug}` for realm
+  placements) for the issuer and every URL handed out (SPA pages, email links,
+  built-in / federation redirect URIs, device verification URI), `tenant_origin`
+  for the CSRF / CORS / WebAuthn origin, `tenant_rp_id` for the RP ID
+  (`config::address` is the one derivation; `system_tenant_base_url` for the
+  always-`subdomain` system tenant). `apex_slot` / `custom_slot` are set
+  wherever `placement` is written (`TenantPlacement::apex_slot` /
+  `custom_slot`). The SPA learns its tenant from the `oauth-tenant` `<meta>`
   `spa` writes into `index.html`, other tenants' origins from the Tenant `origin`. `tenancy::resolve_host` gates every route but `/healthz` / `/readyz`
   (authority = absolute-form / `:authority` first, then `Host`, RFC 9112 §3.2.2;
   several `Host` headers → 400; default port normalised; unknown / disabled /
   other-port / nested hosts, tenants with a now-invalid slug and regular
   tenants on a retired system tenant slug → 404; apex →
-  the `APEX_TENANT`, or without one `/` → system admin portal; `/telegram/webhook`
+  the `apex` tenant, or without one `/` → system admin portal; `/telegram/webhook`
   is apex-only and never a tenant route); never read `X-Forwarded-Host` / `Forwarded`. Startup
   (`db::migrate_and_reconcile`) first reconciles the system tenant's slug with
   `config.system_tenant_slug` (`directory::reconcile_system_slug`: mismatch →
   refuse, or rename with `SYSTEM_TENANT_RENAME=1`, retiring the old slug in
   `retired_tenant_slugs`), then refuses enabled tenants whose slug fails
-  `slug::validate` or is retired, and an `APEX_TENANT` that is missing,
-  disabled or the system tenant (`directory::ensure_apex_tenant`; the tenants API
-  refuses disabling it, 403). Never hard-code `system`: use
+  `slug::validate` or is retired, then adopts `APEX_TENANT` once
+  (`directory::adopt_apex_tenant`: no `apex` tenant stored → the named one,
+  which must exist, be enabled, regular and `subdomain`, becomes it; naming
+  another than the stored one → refuse; else a warning that it is ignored;
+  the tenants API refuses disabling the `apex` tenant, 403). Never hard-code `system`: use
   `config.system_tenant_slug` or the tenant's `is_system` (SPA:
   `me.tenant_is_system`). Routes have no tenant
   segment; take the `Tenant` extractor. Built-in SPA redirect URIs derive from
-  `PUBLIC_URL`; `builtin_apps::reconcile_all` rewrites them at startup.
+  `tenant_base_url`; `builtin_apps::reconcile_all` rewrites them at startup.
 - Tenant slugs are DNS labels: `^[a-z0-9][a-z0-9-]{1,62}$` (`slug::validate_format`), plus
   (`slug::validate`) no trailing `-` and no `--` as characters 3–4 (`xn--`),
   minus `directory::slug::RESERVED_SLUGS` (service host names like `www`,
@@ -364,7 +377,7 @@ the Secret / config table in `docs/deploy.md`, the example `docs/examples/k8s.ym
   Never trust authorization data frozen in a token: app-only roles and the
   delegated session are re-read per call (`api::auth`).
 - Passkeys ([docs/passkeys.md](../docs/passkeys.md)): RP ID = tenant host without
-  port, origin = `config.tenant_origin(slug)` exactly, UP + UV required,
+  port (`config.tenant_rp_id(tenant)`), origin = `config.tenant_origin(tenant)` exactly, UP + UV required,
   `attStmt` never trusted. Untrusted CBOR / JSON is size-bounded before
   parsing and must never panic. Challenges (`passkey::challenge`) are
   consumed first, before anything else is verified (read, then a

@@ -7,7 +7,7 @@ One Vue 3 SPA (TypeScript, Tailwind v4, Pinia, vue-router) with the `/` portal, 
 and four areas — `/login`, `/logout`, `/myaccount`, `/admin` — built to `web/dist` and served by the
 backend same-origin on every tenant host (`spa`). The tenant comes from the server: the backend
 writes `<meta name="oauth-tenant" content="{slug}">` into `index.html` (`stores/tenant`
-`currentTenant`) — the host can't tell, since the `APEX_TENANT` is served on the apex, whose first
+`currentTenant`) — the host can't tell, since the apex tenant is served on the apex, whose first
 label is no slug. Only under the Vite dev server (no meta) is it the first hostname label; a
 single-label dev apex like `localhost` takes `APEX_TENANT` from the repo's `.env`
 (`__APEX_TENANT__`) or, without one, redirects to `<system slug>.<host>/admin`, the slug being

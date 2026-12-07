@@ -20,9 +20,9 @@ webauthn-rs, no OpenSSL, no RustCrypto `p256` / `rsa`.
 | `assert` | Signature over `authenticatorData ‖ SHA-256(clientDataJSON)`, counter rule, backup-eligibility unchanged |
 
 Policy: **RP ID = the tenant host without port** (`acme.id.example.com`,
-dev `acme.localhost`; the apex host for the `APEX_TENANT`,
-[deploy.md](deploy.md#apex-tenant)) so a passkey belongs to one tenant; the origin must
-equal `config.tenant_origin(slug)` byte for byte. User presence and user
+dev `acme.localhost`; the apex host for the `apex` tenant,
+[deploy.md](deploy.md#apex-tenant); `config.tenant_rp_id(tenant)`) so a passkey belongs to one
+tenant; the origin must equal `config.tenant_origin(tenant)` byte for byte. User presence and user
 verification are both required (`userVerification: "required"`). Every
 untrusted input is size-bounded before parsing (client data 8 KiB,
 attestation object 16 KiB, authenticator data 4 KiB, signature 1 KiB),
